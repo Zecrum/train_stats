@@ -9,10 +9,11 @@ const router = express.Router();
 // TAPA/TOPU/PAVU, COPI/CIPI/POCI, VOPE/POVE = trains détournés via Paris Est pendant travaux.
 // TAVA/HAVA, COHI/HOCI, VONE/NOVE = trains au départ de Haussmann/Magenta pendant travaux.
 // TONU/NOTU, TINC/NATI = trains Tournan détournés via Villiers/Magenta pendant travaux.
+// DONY/NODY = circulation Villiers détournée via Magenta/Nanterre (même relation que NOMY/MONY).
 const BRANCH_DEF = [
   { key: "Chelles",  label: "Chelles–Gournay",   short: "Chelles",  outbound: ["CONY","COPI","CIPI","COHI"],        missions: ["NOCY","CONY","COPI","CIPI","POCI","COHI","HOCI"]              },
   { key: "Tournan",  label: "Tournan",            short: "Tournan",  outbound: ["TANU","TINU","TAPA","TOPU","TAVA","TUVA","TONU","TINC"], missions: ["NATU","NUTU","TANU","TINU","TAPA","TOPU","PAVU","TAVA","TUVA","HAVA","TONU","NOTU","TINC","NATI"] },
-  { key: "Villiers", label: "Villiers-sur-Marne", short: "Villiers", outbound: ["VONY","VOPE","VONE","VOPI"],          missions: ["NOVY","VONY","VOPE","POVE","VONE","NOVE","NOPI","VOPI"]              },
+  { key: "Villiers", label: "Villiers-sur-Marne", short: "Villiers", outbound: ["VONY","VOPE","VONE","VOPI","DONY"],          missions: ["NOVY","VONY","VOPE","POVE","VONE","NOVE","NOPI","VOPI","DONY","NODY"]              },
   { key: "Central",  label: "Tronçon central",    short: "Central",  outbound: ["MONY"],                            missions: ["NOMY","MONY"]                                                 },
 ];
 // Table mission → { direction: 'outbound'|'inbound', branchShort }

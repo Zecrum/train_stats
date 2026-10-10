@@ -19,8 +19,8 @@ module.exports = {
     { label: 'Nanterre → Tournan',  departure: 'stop_area:IDFM:488087', destination: 'stop_area:IDFM:67625',  missions: ['TANU', 'TINU', 'TONU', 'TINC'] },
     { label: 'Villiers → Nanterre', departure: 'stop_area:IDFM:73097',  destination: 'stop_area:IDFM:488087', missions: ['NOVY', 'NOPI'] },
     { label: 'Nanterre → Villiers', departure: 'stop_area:IDFM:488087', destination: 'stop_area:IDFM:73097',  missions: ['VONY', 'VOPI'] },
-    { label: 'Magenta → Nanterre',  departure: 'stop_area:IDFM:478733', destination: 'stop_area:IDFM:488087', missions: ['NOMY'] },
-    { label: 'Nanterre → Magenta',  departure: 'stop_area:IDFM:488087', destination: 'stop_area:IDFM:478733', missions: ['MONY'] },
+    { label: 'Magenta → Nanterre',  departure: 'stop_area:IDFM:478733', destination: 'stop_area:IDFM:488087', missions: ['NOMY', 'NODY'] },
+    { label: 'Nanterre → Magenta',  departure: 'stop_area:IDFM:488087', destination: 'stop_area:IDFM:478733', missions: ['MONY', 'DONY'] },
 
     // Travaux — trains détournés via Paris Est (ne desservent pas Nanterre/Magenta)
     { label: 'Paris Est → Tournan',  departure: 'stop_area:IDFM:71359',  destination: 'stop_area:IDFM:67625', missions: ['TAPA', 'TOPU'] },
