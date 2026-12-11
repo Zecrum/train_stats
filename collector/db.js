@@ -130,6 +130,15 @@ async function initDb() {
     )
   `);
 
+  // Index sur la date : l'API filtre toutes ses requêtes par jour/période, et les clés
+  // primaires (trainNumber, date, …) ne servent pas à ce filtrage. MySQL n'a pas de
+  // ADD INDEX IF NOT EXISTS → on ignore seulement l'erreur « index déjà présent ».
+  for (const table of ['trains', 'train_stops']) {
+    await pool.execute(`ALTER TABLE ${table} ADD INDEX idx_date (date)`).catch(err => {
+      if (err.code !== 'ER_DUP_KEYNAME') logger.warn(`Index ${table}.idx_date : ${err.message}`);
+    });
+  }
+
   logger.info('Tables prêtes');
 }
 

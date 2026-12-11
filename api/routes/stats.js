@@ -31,6 +31,27 @@ const BRANCH_CASE     = `CASE ${BRANCH_DEF.map(b => `WHEN ${mIn(b.missions)} THE
 const KNOWN_MISSIONS  = mIn(BRANCH_DEF.flatMap(b => b.missions));
 const BRANCH_MISSIONS = Object.fromEntries(BRANCH_DEF.map(b => [b.key, mIn(b.missions)]));
 
+// Retard effectif d'un train : delayMinutes (SNCF) s'il est > 0, sinon le pire retard
+// observé aux arrêts (sd.max_delay — nécessite stopDelayJoin dans la requête).
+const EFF_DELAY = "COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay)";
+
+// LEFT JOIN « sd » : pire retard observé aux arrêts, par train. `where` porte sur train_stops et
+// doit restreindre au jour/à la période demandés — sinon MySQL agrège tout l'historique à chaque appel.
+// Ses placeholders précèdent ceux du WHERE principal dans le tableau de paramètres.
+function stopDelayJoin(where) {
+  return `LEFT JOIN (
+           SELECT trainNumber, date,
+                  MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
+                           THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
+                           ELSE NULL END) AS max_delay
+             FROM train_stops
+            WHERE realTime IS NOT NULL AND isDelayed = 1 AND ${where}
+            GROUP BY trainNumber, date
+         ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date`;
+}
+const ON_DAY   = "date = ?";                                // params : [date]
+const IN_RANGE = "date BETWEEN (? - INTERVAL ? DAY) AND ?"; // params : [end, days - 1, end]
+
 // train_sets.rollingStock = ENUM('RERNG','MI2N','NAT') — valeurs déjà normalisées.
 const MAT_KEY = { RERNG: "RERNG", NAT: "NAT", MI2N: "MI2N" };
 
@@ -113,21 +134,13 @@ router.get("/daily", async (req, res, next) => {
       `SELECT COUNT(*)                                                 AS detail_total,
               SUM(td.canceled)                                        AS canceled,
               SUM(td.isDelayed = 1 AND td.canceled = 0
-                  AND COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay) > 2) AS n_delayed,
+                  AND ${EFF_DELAY} > 2) AS n_delayed,
               SUM(td.courseModified = 1 AND td.canceled = 0)         AS n_modified
          FROM trains t
          JOIN train_details td USING (trainNumber, date)
-         LEFT JOIN (
-           SELECT trainNumber, date,
-                  MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
-                           THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
-                           ELSE NULL END) AS max_delay
-             FROM train_stops
-            WHERE realTime IS NOT NULL AND isDelayed = 1
-            GROUP BY trainNumber, date
-         ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date
+         ${stopDelayJoin(ON_DAY)}
         WHERE t.date = ? AND t.detailStatus = 'ok'`,
-      [date]
+      [date, date]
     );
 
     // Retard médian (plutôt que moyen) : robuste aux incidents isolés qui faussent
@@ -142,25 +155,17 @@ router.get("/daily", async (req, res, next) => {
                   ROW_NUMBER() OVER (ORDER BY eff_delay) AS rn,
                   COUNT(*)     OVER ()                   AS cnt
              FROM (
-               SELECT COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay) AS eff_delay
+               SELECT ${EFF_DELAY} AS eff_delay
                  FROM trains t
                  JOIN train_details td USING (trainNumber, date)
-                 LEFT JOIN (
-                   SELECT trainNumber, date,
-                          MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
-                                   THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
-                                   ELSE NULL END) AS max_delay
-                     FROM train_stops
-                    WHERE realTime IS NOT NULL AND isDelayed = 1
-                    GROUP BY trainNumber, date
-                 ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date
+                 ${stopDelayJoin(ON_DAY)}
                 WHERE t.date = ? AND t.detailStatus = 'ok'
                   AND td.isDelayed = 1 AND td.canceled = 0
              ) base
             WHERE eff_delay > 2
          ) ranked
         WHERE rn IN (FLOOR((cnt + 1) / 2), FLOOR((cnt + 2) / 2))`,
-      [date]
+      [date, date]
     );
     const medianDelay = medianRows[0]?.median_delay ?? null;
 
@@ -169,22 +174,14 @@ router.get("/daily", async (req, res, next) => {
       `SELECT ${BRANCH_CASE}                                            AS branche,
               SUM(td.canceled)                                        AS canceled,
               SUM(td.isDelayed = 1 AND td.canceled = 0
-                  AND COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay) > 2) AS n_delayed,
+                  AND ${EFF_DELAY} > 2) AS n_delayed,
               SUM(td.courseModified = 1 AND td.canceled = 0)         AS n_modified
          FROM trains t
          JOIN train_details td USING (trainNumber, date)
-         LEFT JOIN (
-           SELECT trainNumber, date,
-                  MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
-                           THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
-                           ELSE NULL END) AS max_delay
-             FROM train_stops
-            WHERE realTime IS NOT NULL AND isDelayed = 1
-            GROUP BY trainNumber, date
-         ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date
+         ${stopDelayJoin(ON_DAY)}
         WHERE t.date = ? AND t.detailStatus = 'ok' AND ${KNOWN_MISSIONS}
         GROUP BY 1`,
-      [date]
+      [date, date]
     );
 
     const material = emptyMat();
@@ -307,23 +304,15 @@ router.get("/hourly-disruptions", async (req, res, next) => {
               SUM(td.canceled)                                                    AS n_canceled,
               SUM(td.isDelayed = 1 AND td.canceled = 0 AND td.delayMinutes > 2)  AS n_delayed,
               SUM(CASE WHEN td.isDelayed = 1 AND td.canceled = 0
-                       THEN NULLIF(COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay), 0)
+                       THEN NULLIF(${EFF_DELAY}, 0)
                        ELSE 0 END)                                               AS total_delay
          FROM trains t
          JOIN train_details td USING (trainNumber, date)
-         LEFT JOIN (
-           SELECT trainNumber, date,
-                  MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
-                           THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
-                           ELSE NULL END) AS max_delay
-             FROM train_stops
-            WHERE realTime IS NOT NULL AND isDelayed = 1
-            GROUP BY trainNumber, date
-         ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date
+         ${stopDelayJoin(ON_DAY)}
         WHERE t.date = ? AND t.detailStatus = 'ok'
         GROUP BY slot
         ORDER BY slot`,
-      [date]
+      [date, date]
     );
     res.set("Cache-Control", cacheFor(date));
     res.json(rows.map((r) => ({
@@ -383,24 +372,16 @@ router.get("/disruptions", async (req, res, next) => {
               COUNT(*)                                                 AS total,
               SUM(td.canceled)                                        AS canceled,
               SUM(td.isDelayed = 1 AND td.canceled = 0
-                  AND COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay) > 2) AS n_delayed,
+                  AND ${EFF_DELAY} > 2) AS n_delayed,
               SUM(td.courseModified = 1 AND td.canceled = 0)         AS n_modified
          FROM trains t
          JOIN train_details td USING (trainNumber, date)
-         LEFT JOIN (
-           SELECT trainNumber, date,
-                  MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
-                           THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
-                           ELSE NULL END) AS max_delay
-             FROM train_stops
-            WHERE realTime IS NOT NULL AND isDelayed = 1
-            GROUP BY trainNumber, date
-         ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date
+         ${stopDelayJoin(IN_RANGE)}
         WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
           AND t.detailStatus = 'ok'
         GROUP BY t.date
         ORDER BY t.date`,
-      [end, days - 1, end]
+      [end, days - 1, end, end, days - 1, end]
     );
 
     // Retard médian par jour (plutôt que moyen — cf. /daily, robuste aux incidents isolés).
@@ -413,18 +394,10 @@ router.get("/disruptions", async (req, res, next) => {
                   COUNT(*)     OVER (PARTITION BY date)                   AS cnt
              FROM (
                SELECT t.date,
-                      COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay) AS eff_delay
+                      ${EFF_DELAY} AS eff_delay
                  FROM trains t
                  JOIN train_details td USING (trainNumber, date)
-                 LEFT JOIN (
-                   SELECT trainNumber, date,
-                          MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
-                                   THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
-                                   ELSE NULL END) AS max_delay
-                     FROM train_stops
-                    WHERE realTime IS NOT NULL AND isDelayed = 1
-                    GROUP BY trainNumber, date
-                 ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date
+                 ${stopDelayJoin(IN_RANGE)}
                 WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
                   AND t.detailStatus = 'ok'
                   AND td.isDelayed = 1 AND td.canceled = 0
@@ -433,7 +406,7 @@ router.get("/disruptions", async (req, res, next) => {
          ) ranked
         WHERE rn IN (FLOOR((cnt + 1) / 2), FLOOR((cnt + 2) / 2))
         GROUP BY date`,
-      [end, days - 1, end]
+      [end, days - 1, end, end, days - 1, end]
     );
     const medianByDate = new Map(medianRows.map((r) => [String(r.date), Number(r.median_delay)]));
 
@@ -443,24 +416,16 @@ router.get("/disruptions", async (req, res, next) => {
               SUM(eff_delay BETWEEN 11 AND 20) AS d11_20,
               SUM(eff_delay > 20)              AS d20plus
          FROM (
-           SELECT COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay) AS eff_delay
+           SELECT ${EFF_DELAY} AS eff_delay
              FROM trains t
              JOIN train_details td USING (trainNumber, date)
-             LEFT JOIN (
-               SELECT trainNumber, date,
-                      MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
-                               THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
-                               ELSE NULL END) AS max_delay
-                 FROM train_stops
-                WHERE realTime IS NOT NULL AND isDelayed = 1
-                GROUP BY trainNumber, date
-             ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date
+             ${stopDelayJoin(IN_RANGE)}
             WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
               AND t.detailStatus = 'ok'
               AND td.isDelayed = 1 AND td.canceled = 0
          ) sub
          WHERE eff_delay IS NOT NULL AND eff_delay > 0`,
-      [end, days - 1, end]
+      [end, days - 1, end, end, days - 1, end]
     );
 
     const [stationRows] = await pool.query(
@@ -560,23 +525,15 @@ router.get("/trains-day", async (req, res, next) => {
               IFNULL(td.canceled, 0)                AS canceled,
               IFNULL(td.courseModified, 0)          AS modified,
               CASE WHEN td.isDelayed = 1 AND IFNULL(td.canceled, 0) = 0
-                   THEN NULLIF(COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay), 0)
+                   THEN NULLIF(${EFF_DELAY}, 0)
                    ELSE NULL END                    AS delayMinutes
          FROM trains t
          LEFT JOIN train_sets ts ON ts.trainNumber = t.trainNumber AND ts.date = t.date AND ts.position = 1
          LEFT JOIN train_details td ON td.trainNumber = t.trainNumber AND td.date = t.date
-         LEFT JOIN (
-           SELECT trainNumber, date,
-                  MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
-                           THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
-                           ELSE NULL END) AS max_delay
-             FROM train_stops
-            WHERE realTime IS NOT NULL AND isDelayed = 1
-            GROUP BY trainNumber, date
-         ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date
+         ${stopDelayJoin(ON_DAY)}
         WHERE t.date = ? AND ${KNOWN_MISSIONS}
         ORDER BY t.departureTime`,
-      [date]
+      [date, date]
     );
     res.set("Cache-Control", cacheFor(date));
     res.json(rows.map((r) => {
@@ -615,19 +572,13 @@ router.get("/train-detail", async (req, res, next) => {
                 IFNULL(td.canceled, 0)       AS canceled,
                 IFNULL(td.courseModified, 0) AS modified,
                 td.isDelayed,
-                COALESCE(NULLIF(GREATEST(IFNULL(td.delayMinutes, 0), 0), 0), sd.max_delay) AS delayMinutes
+                ${EFF_DELAY} AS delayMinutes
            FROM trains t
            LEFT JOIN train_sets ts ON ts.trainNumber = t.trainNumber AND ts.date = t.date AND ts.position = 1
            LEFT JOIN train_details td ON td.trainNumber = t.trainNumber AND td.date = t.date
-           LEFT JOIN (
-             SELECT trainNumber, date,
-                    MAX(CASE WHEN TIME_TO_SEC(realTime) > TIME_TO_SEC(scheduledTime)
-                             THEN ROUND((TIME_TO_SEC(realTime) - TIME_TO_SEC(scheduledTime)) / 60)
-                             ELSE NULL END) AS max_delay
-               FROM train_stops WHERE isDelayed = 1 GROUP BY trainNumber, date
-           ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date
+           ${stopDelayJoin("trainNumber = ? AND date = ?")}
           WHERE t.trainNumber = ? AND t.date = ?`,
-        [trainNumber, date]
+        [trainNumber, date, trainNumber, date]
       ),
       pool.query(
         `SELECT position, station,
