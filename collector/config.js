@@ -33,9 +33,9 @@ module.exports = {
     // Travaux — trains au départ de Haussmann Saint-Lazare
     { label: 'Haussmann → Tournan',  departure: 'stop_area:IDFM:73688',  destination: 'stop_area:IDFM:67625',  missions: ['TAVA', 'TUVA'] },
     { label: 'Tournan → Haussmann',  departure: 'stop_area:IDFM:67625',  destination: 'stop_area:IDFM:73688',  missions: ['HAVA', 'HUVA'] },
-    { label: 'Haussmann → Chelles',  departure: 'stop_area:IDFM:73688',  destination: 'stop_area:IDFM:68407',  missions: ['COHI'] },
+    { label: 'Haussmann → Chelles',  departure: 'stop_area:IDFM:73688',  destination: 'stop_area:IDFM:68407',  missions: ['COHI', 'CINY'] },
     { label: 'Chelles → Haussmann',  departure: 'stop_area:IDFM:68407',  destination: 'stop_area:IDFM:73688',  missions: ['HOCI'] },
-    { label: 'Magenta → Villiers',   departure: 'stop_area:IDFM:478733', destination: 'stop_area:IDFM:73097',  missions: ['VONE'] },
+    { label: 'Magenta → Villiers',   departure: 'stop_area:IDFM:478733', destination: 'stop_area:IDFM:73097',  missions: ['VONE', 'VINY', 'TANE', 'TONE'] }, // TANE/TONE = Magenta → Tournan, vus en passant à Villiers
     { label: 'Villiers → Magenta',   departure: 'stop_area:IDFM:73097',  destination: 'stop_area:IDFM:478733', missions: ['NOVE'] },
   ],
   scheduler: {

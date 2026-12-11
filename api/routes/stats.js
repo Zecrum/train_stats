@@ -7,13 +7,14 @@ const router = express.Router();
 // Source unique pour les branches — BRANCH_CASE, KNOWN_MISSIONS, BRANCH_MISSIONS et BRANCHES en sont dérivés.
 // outbound = missions partant de Paris (Haussmann) vers le terminus de branche.
 // TAPA/TOPU/PAVU, COPI/CIPI/POCI, VOPE/POVE = trains détournés via Paris Est pendant travaux.
-// TAVA/HAVA, COHI/HOCI, VONE/NOVE = trains au départ de Haussmann/Magenta pendant travaux.
+// TAVA/TUVA/HAVA/HUVA, COHI/HOCI, VONE/NOVE = trains au départ de Haussmann/Magenta pendant travaux.
 // TONU/NOTU, TINC/NATI = trains Tournan détournés via Villiers/Magenta pendant travaux.
 // DONY/NODY = circulation Villiers détournée via Magenta/Nanterre (même relation que NOMY/MONY).
+// CINY (Haussmann → Chelles), TANE/TONE (Magenta → Tournan), VINY (→ Villiers) = travaux fin nov. 2026.
 const BRANCH_DEF = [
-  { key: "Chelles",  label: "Chelles–Gournay",   short: "Chelles",  outbound: ["CONY","COPI","CIPI","COHI"],        missions: ["NOCY","CONY","COPI","CIPI","POCI","COHI","HOCI"]              },
-  { key: "Tournan",  label: "Tournan",            short: "Tournan",  outbound: ["TANU","TINU","TAPA","TOPU","TAVA","TUVA","TONU","TINC"], missions: ["NATU","NUTU","TANU","TINU","TAPA","TOPU","PAVU","TAVA","TUVA","HAVA","TONU","NOTU","TINC","NATI"] },
-  { key: "Villiers", label: "Villiers-sur-Marne", short: "Villiers", outbound: ["VONY","VOPE","VONE","VOPI","DONY"],          missions: ["NOVY","VONY","VOPE","POVE","VONE","NOVE","NOPI","VOPI","DONY","NODY"]              },
+  { key: "Chelles",  label: "Chelles–Gournay",   short: "Chelles",  outbound: ["CONY","COPI","CIPI","COHI","CINY"], missions: ["NOCY","CONY","COPI","CIPI","POCI","COHI","HOCI","CINY"]       },
+  { key: "Tournan",  label: "Tournan",            short: "Tournan",  outbound: ["TANU","TINU","TAPA","TOPU","TAVA","TUVA","TONU","TINC","TANE","TONE"], missions: ["NATU","NUTU","TANU","TINU","TAPA","TOPU","PAVU","TAVA","TUVA","HAVA","HUVA","TONU","NOTU","TINC","NATI","TANE","TONE"] },
+  { key: "Villiers", label: "Villiers-sur-Marne", short: "Villiers", outbound: ["VONY","VOPE","VONE","VOPI","DONY","VINY"],   missions: ["NOVY","VONY","VOPE","POVE","VONE","NOVE","NOPI","VOPI","DONY","NODY","VINY"]       },
   { key: "Central",  label: "Tronçon central",    short: "Central",  outbound: ["MONY"],                            missions: ["NOMY","MONY"]                                                 },
 ];
 // Table mission → { direction: 'outbound'|'inbound', branchShort }
