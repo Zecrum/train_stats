@@ -58,6 +58,7 @@ export const api = {
   hourlyDisruptions: (date)         => get("/stats/hourly-disruptions", { date }),
   trainsDay:         (date)         => get("/stats/trains-day",         { date }),
   trainDetail:       (trainNumber, date) => get("/stats/train-detail",  { trainNumber, date }),
+  trainHistory:      (trainNumber, days, end) => get("/stats/train-history", { trainNumber, days, end }),
 
   admin: {
     login:          (password)          => post("/admin/login", { password }),

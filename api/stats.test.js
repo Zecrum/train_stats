@@ -28,7 +28,13 @@ const ROUTES = [
   "/api/stats/disruptions?days=30&end=2026-11-28",
   "/api/stats/trains-day?date=2026-11-28",
   "/api/stats/train-detail?trainNumber=847907&date=2026-11-28",
+  "/api/stats/train-history?trainNumber=847907&days=30&end=2026-11-28",
 ];
+
+test("train-history refuse un numéro de train invalide", async () => {
+  const res = await request(app).get("/api/stats/train-history?trainNumber=1' OR '1");
+  assert.equal(res.status, 400);
+});
 
 for (const url of ROUTES) {
   test(`${url} : placeholders et paramètres concordent`, async () => {

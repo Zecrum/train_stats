@@ -74,6 +74,16 @@ Courbes journalières sur une période glissante paramétrable (7 j / 30 j / 90 
 - % de circulations MI2N par jour
 - % de compositions couplées (UM) par jour
 
+### Vue "Mes trains"
+
+Comparatif de fiabilité de plusieurs trains (jusqu'à 8) sur la période (7 j / 30 j / 90 j), pour choisir entre des horaires proches. Tableau trié par heure de départ : % à l'heure (circulé avec ≤ 2 min de retard — ★ sur le meilleur), % supprimé, % en retard ≥ 3 min, retard médian, % RER NG, % UM.
+
+Un clic sur une ligne affiche l'historique détaillé du train : indicateurs, répartition du matériel et liste jour par jour (clic → détail du train ce jour-là).
+
+Les trains s'ajoutent par numéro ou via **Ajouter à mes trains** dans le détail d'un train ; la liste est mémorisée sur l'appareil (localStorage `rere_my_trains`).
+
+> Les numéros de train sont stables d'un jour de semaine à l'autre pour un même sillon, mais changent souvent le week-end, en travaux et au service annuel.
+
 ---
 
 ## Règle de comptage
@@ -158,6 +168,29 @@ Port par défaut : **3051**. CORS configuré via `CORS_ORIGIN` dans `.env`.
     "total": 184
   }
 ]
+```
+
+### `GET /api/stats/train-history`
+
+| Paramètre | Type | Défaut | Description |
+|-----------|------|--------|-------------|
+| `trainNumber` | alphanumérique (1–20) | — | Numéro de train (obligatoire, sinon 400) |
+| `days` | `integer` | `30` | Nombre de jours glissants (max 365) |
+| `end` | `YYYY-MM-DD` | aujourd'hui | Date de fin de la période |
+
+```json
+{
+  "trainNumber": "847907",
+  "days": [
+    {
+      "date": "2026-11-28", "mission": "TANU", "branch": "Tournan", "direction": "outbound",
+      "departureStation": "Paris Haussmann St-Lazare", "arrivalStation": "Tournan",
+      "departureTime": "07:42", "arrivalTime": "08:38",
+      "formation": "um", "material": "RERNG", "hasDetail": true,
+      "canceled": false, "modified": false, "delayMinutes": 4
+    }
+  ]
+}
 ```
 
 ### `GET /api/health`

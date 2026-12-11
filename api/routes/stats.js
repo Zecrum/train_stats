@@ -623,6 +623,72 @@ router.get("/train-detail", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+/* -------------------------------------------------------------------------- */
+/* GET /api/stats/train-history?trainNumber=&days=30&end=YYYY-MM-DD           */
+/* -------------------------------------------------------------------------- */
+// Une ligne par jour de circulation d'un même numéro de train (vue « Mon train »).
+// Les numéros sont stables d'un jour à l'autre pour un même sillon, mais changent
+// au service annuel et souvent le week-end / en travaux.
+const TRAIN_NUMBER_RE = /^[0-9A-Za-z]{1,20}$/;
+
+router.get("/train-history", async (req, res, next) => {
+  try {
+    const trainNumber = String(req.query.trainNumber || "").trim();
+    if (!TRAIN_NUMBER_RE.test(trainNumber)) return res.status(400).json({ error: "trainNumber invalide" });
+    const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30));
+    const end  = parseDate(req.query.end);
+
+    const [rows] = await pool.query(
+      `SELECT t.date,
+              t.mission,
+              ${BRANCH_CASE}                        AS branche,
+              t.departureStation,
+              t.arrivalStation,
+              TIME_FORMAT(t.departureTime, '%H:%i') AS departureTime,
+              TIME_FORMAT(t.arrivalTime,   '%H:%i') AS arrivalTime,
+              LOWER(t.formation)                    AS formation,
+              ts.rollingStock                       AS material,
+              t.detailStatus = 'ok'                 AS hasDetail,
+              IFNULL(td.canceled, 0)                AS canceled,
+              IFNULL(td.courseModified, 0)          AS modified,
+              CASE WHEN td.isDelayed = 1 AND IFNULL(td.canceled, 0) = 0
+                   THEN NULLIF(${EFF_DELAY}, 0)
+                   ELSE NULL END                    AS delayMinutes
+         FROM trains t
+         LEFT JOIN train_sets ts ON ts.trainNumber = t.trainNumber AND ts.date = t.date AND ts.position = 1
+         LEFT JOIN train_details td ON td.trainNumber = t.trainNumber AND td.date = t.date
+         ${stopDelayJoin(`trainNumber = ? AND ${IN_RANGE}`)}
+        WHERE t.trainNumber = ? AND t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+        ORDER BY t.date DESC`,
+      [trainNumber, end, days - 1, end, trainNumber, end, days - 1, end]
+    );
+
+    res.set("Cache-Control", cacheFor(end));
+    res.json({
+      trainNumber,
+      days: rows.map((r) => {
+        const mdir = MISSION_DIR[r.mission] || {};
+        return {
+          date:             r.date,
+          mission:          r.mission,
+          branch:           r.branche,
+          direction:        mdir.direction || null,
+          departureStation: r.departureStation,
+          arrivalStation:   r.arrivalStation,
+          departureTime:    r.departureTime,
+          arrivalTime:      r.arrivalTime,
+          formation:        r.formation || null,
+          material:         r.material || null,
+          hasDetail:        !!r.hasDetail,
+          canceled:         !!r.canceled,
+          modified:         !!r.modified,
+          delayMinutes:     r.delayMinutes != null ? Number(r.delayMinutes) : null,
+        };
+      }),
+    });
+  } catch (e) { next(e); }
+});
+
 function cacheFor(date) {
   const ageDays = (Date.now() - new Date(date + "T12:00:00").getTime()) / 86_400_000;
   if (ageDays < 1)  return "public, max-age=60";       // aujourd'hui : 1 min

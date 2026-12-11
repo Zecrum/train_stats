@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch } from "vue";
 import { api } from "./api.js";
-import { TODAY, pct } from "./utils.js";
+import { TODAY, pct, TRAIN_NUMBER_RE, MAX_MY_TRAINS } from "./utils.js";
 import { useTheme } from "./composables/useTheme.js";
 
 import DatePicker from "./components/DatePicker.vue";
@@ -12,6 +12,7 @@ import HourlyChart from "./components/HourlyChart.vue"
 import HourlyDisruptionChart from "./components/HourlyDisruptionChart.vue";
 import HourlyTotalDelayChart from "./components/HourlyTotalDelayChart.vue";
 import TrainList from "./components/TrainList.vue";
+import MyTrains from "./components/MyTrains.vue";
 import EvolutionChart from "./components/EvolutionChart.vue";
 import DisruptionBar from "./components/DisruptionBar.vue";
 import DisruptionChart from "./components/DisruptionChart.vue";
@@ -33,6 +34,7 @@ const DAY_TABS = [
 const PERIOD_TABS = [
   { id: "evolution",     label: "Évolution" },
   { id: "perturbations", label: "Perturbations" },
+  { id: "mestrains",     label: "Mes trains" },
 ];
 
 function lsGet(k, fb) { try { return localStorage.getItem(k) ?? fb; } catch { return fb; } }
@@ -89,6 +91,42 @@ async function loadDisruptions() {
     disruptions.value = await api.disruptions(period.value, date.value);
   } catch (e) { error.value = e.message; }
   finally { endLoad(); }
+}
+
+// --- Vue « Mes trains » : numéros suivis, mémorisés sur l'appareil ---
+function loadMyTrains() {
+  try {
+    const saved = JSON.parse(lsGet("rere_my_trains", "null"));
+    if (Array.isArray(saved)) return saved.filter((n) => TRAIN_NUMBER_RE.test(n)).slice(0, MAX_MY_TRAINS);
+  } catch { /* valeur corrompue : on repart de zéro */ }
+  return [];
+}
+const myTrains = ref(loadMyTrains());
+const selectedTrain = ref(null);
+watch(myTrains, (list) => lsSet("rere_my_trains", JSON.stringify(list)));
+
+const trainHistories = ref({});
+let historySeq = 0; // ignore les réponses arrivées après une requête plus récente
+async function loadTrainHistories() {
+  const seq = ++historySeq;
+  const nums = [...myTrains.value];
+  if (!nums.length) { trainHistories.value = {}; return; }
+  startLoad();
+  try {
+    const list = await Promise.all(nums.map((n) => api.trainHistory(n, period.value, date.value)));
+    if (seq === historySeq) trainHistories.value = Object.fromEntries(list.map((h) => [h.trainNumber, h]));
+  } catch (e) { error.value = e.message; }
+  finally { endLoad(); }
+}
+watch([myTrains, period, date], loadTrainHistories, { immediate: true });
+
+// Depuis le détail d'un train : l'ajoute à « Mes trains » (en retirant le plus ancien si la liste est pleine).
+function addToMyTrains(trainNumber) {
+  if (!myTrains.value.includes(trainNumber)) {
+    myTrains.value = [...myTrains.value, trainNumber].slice(-MAX_MY_TRAINS);
+  }
+  selectedTrain.value = trainNumber;
+  view.value = "mestrains";
 }
 
 watch(date, () => { loadDay(); loadEvolution(); loadDisruptions(); }, { immediate: true });
@@ -256,7 +294,7 @@ const evoStats = computed(() => {
       <template v-else-if="view === 'trains' && trainsDay">
         <section class="db-panel">
           <div class="db-panel-h">trains du jour · par branche · heure de départ</div>
-          <TrainList :trains="trainsDay" :date="date" />
+          <TrainList :trains="trainsDay" :date="date" @history="addToMyTrains" />
         </section>
       </template>
 
@@ -329,6 +367,16 @@ const evoStats = computed(() => {
         </section>
       </template>
 
+      <!-- ===== Vue Mes trains ===== -->
+      <template v-else-if="view === 'mestrains'">
+        <MyTrains
+          v-model:trainNumbers="myTrains"
+          v-model:selected="selectedTrain"
+          v-model:period="period"
+          :histories="trainHistories"
+          :date="date"
+        />
+      </template>
       <!-- ===== Vue Perturbations ===== -->
       <template v-else-if="view === 'perturbations' && disruptions">
         <section class="db-panel db-metrics" v-if="disruptionStats">

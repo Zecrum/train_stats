@@ -3,6 +3,8 @@ import { ref, reactive, computed } from "vue";
 import TrainDetailPanel from "./TrainDetailPanel.vue";
 
 const props = defineProps({ trains: Array, date: String });
+const emit  = defineEmits(["history"]);
+function showHistory(trainNumber) { closeTrain(); emit("history", trainNumber); }
 
 const selectedTrain = ref(null);
 function openTrain(t) { selectedTrain.value = t; }
@@ -49,7 +51,9 @@ const byBranch = computed(() => {
     v-if="selectedTrain"
     :trainNumber="selectedTrain.trainNumber"
     :date="date"
+    show-history
     @close="closeTrain"
+    @history="showHistory"
   />
   <div class="tl-root">
     <div v-for="grp in byBranch" :key="grp.key" class="tl-section">

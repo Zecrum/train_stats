@@ -2,8 +2,9 @@
 import { computed, ref, watch, onMounted, onUnmounted } from "vue";
 import { api } from "../api.js";
 
-const props = defineProps({ trainNumber: String, date: String });
-const emit  = defineEmits(["close"]);
+// showHistory : affiche le lien « Ajouter à mes trains » (pas depuis la vue Mes trains elle-même).
+const props = defineProps({ trainNumber: String, date: String, showHistory: Boolean });
+const emit  = defineEmits(["close", "history"]);
 
 const detail  = ref(null);
 const loading = ref(false);
@@ -52,6 +53,9 @@ function delayMin(sched, real) {
           <a v-if="detail" class="tdp-num" :href="sncfUrl" target="_blank" rel="noopener noreferrer">
             n°&nbsp;{{ detail.trainNumber }}&nbsp;↗
           </a>
+          <button v-if="showHistory && detail" class="tdp-hist" @click="emit('history', detail.trainNumber)">
+            Ajouter à mes trains →
+          </button>
         </div>
 
         <div class="tdp-hd-right">
@@ -175,6 +179,18 @@ function delayMin(sched, real) {
   text-decoration: none;
 }
 .tdp-num:hover { color: var(--fg); text-decoration: underline; }
+.tdp-hist {
+  align-self: flex-start;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--c-rerng);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.tdp-hist:hover { text-decoration: underline; }
 
 .tdp-mat-badge {
   font-family: "IBM Plex Mono", monospace;
