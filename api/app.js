@@ -29,9 +29,12 @@ app.use("/api/admin", adminRouter);
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, version: VERSION }));
 
-app.use((err, _req, res, _next) => {
-  console.error(err);
-  res.status(500).json({ error: "internal_error", message: err.message });
+// Le détail de l'erreur (messages SQL, noms de tables…) reste dans les logs, jamais dans la réponse.
+// Les erreurs client levées par Express (ex. JSON mal formé → 400) gardent leur code HTTP.
+app.use((err, req, res, _next) => {
+  const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+  if (status === 500) console.error(`${req.method} ${req.originalUrl}`, err);
+  res.status(status).json({ error: status === 500 ? "internal_error" : "bad_request" });
 });
 
 module.exports = { app, VERSION };

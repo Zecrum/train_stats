@@ -7,9 +7,11 @@ const assert = require("node:assert/strict");
 const request = require("supertest");
 
 const calls = [];
+let failWith = null; // si défini, la prochaine requête SQL échoue avec cette erreur
 require.cache[require.resolve("./db")] = {
   exports: {
     query: async (sql, params = []) => {
+      if (failWith) { const e = failWith; failWith = null; throw e; }
       calls.push({ sql, params });
       return [[{}]];
     },
@@ -42,3 +44,20 @@ for (const url of ROUTES) {
     }
   });
 }
+
+test("une erreur SQL renvoie 500 sans exposer son message", async (t) => {
+  t.mock.method(console, "error", () => {}); // évite le bruit dans la sortie des tests
+  failWith = new Error("Unknown column 'secret_col' in 'field list'");
+  const res = await request(app).get("/api/stats/daily?date=2026-11-28");
+  assert.equal(res.status, 500);
+  assert.deepEqual(res.body, { error: "internal_error" });
+});
+
+test("un JSON mal formé renvoie 400, pas 500", async () => {
+  const res = await request(app)
+    .post("/api/admin/login")
+    .set("Content-Type", "application/json")
+    .send("{pas du json");
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, { error: "bad_request" });
+});
