@@ -10,6 +10,14 @@ const VERSION = fs.readFileSync(path.join(__dirname, "..", "VERSION"), "utf-8").
 
 const app = express();
 
+// En prod, nginx (aaPanel) relaie les requêtes depuis 127.0.0.1 : sans ce réglage, req.ip vaut
+// 127.0.0.1 pour tout le monde et la limite de connexions admin devient globale.
+// "loopback" ne fait confiance à X-Forwarded-For que si la requête vient de la machine elle-même
+// (un accès direct au port de l'API ne peut donc pas usurper une IP). TRUST_PROXY permet
+// d'ajuster (ex. un nombre de proxys si Cloudflare est ajouté devant nginx).
+const trustProxy = process.env.TRUST_PROXY || "loopback";
+app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+
 const origins = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(",").map((s) => s.trim())
   : [];
