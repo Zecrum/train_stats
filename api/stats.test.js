@@ -37,6 +37,8 @@ for (const url of ROUTES) {
     for (const { sql, params } of calls) {
       const placeholders = (sql.match(/\?/g) || []).length;
       assert.equal(params.length, placeholders, sql);
+      // EFF_DELAY / IS_DELAYED lisent sd.max_delay : la jointure stopDelayJoin doit être présente.
+      if (sql.includes("sd.max_delay")) assert.match(sql, /\) sd ON /, sql);
     }
   });
 }

@@ -34,6 +34,8 @@ const BRANCH_MISSIONS = Object.fromEntries(BRANCH_DEF.map(b => [b.key, mIn(b.mis
 // Retard effectif d'un train : delayMinutes (SNCF) s'il est > 0, sinon le pire retard
 // observé aux arrêts (sd.max_delay — nécessite stopDelayJoin dans la requête).
 const EFF_DELAY = "COALESCE(NULLIF(GREATEST(td.delayMinutes, 0), 0), sd.max_delay)";
+// Définition unique d'un « train en retard » (non supprimé, > 2 min) — à utiliser partout.
+const IS_DELAYED = `td.isDelayed = 1 AND td.canceled = 0 AND ${EFF_DELAY} > 2`;
 
 // LEFT JOIN « sd » : pire retard observé aux arrêts, par train. `where` porte sur train_stops et
 // doit restreindre au jour/à la période demandés — sinon MySQL agrège tout l'historique à chaque appel.
@@ -133,8 +135,7 @@ router.get("/daily", async (req, res, next) => {
     const [[disruptRow]] = await pool.query(
       `SELECT COUNT(*)                                                 AS detail_total,
               SUM(td.canceled)                                        AS canceled,
-              SUM(td.isDelayed = 1 AND td.canceled = 0
-                  AND ${EFF_DELAY} > 2) AS n_delayed,
+              SUM(${IS_DELAYED}) AS n_delayed,
               SUM(td.courseModified = 1 AND td.canceled = 0)         AS n_modified
          FROM trains t
          JOIN train_details td USING (trainNumber, date)
@@ -173,8 +174,7 @@ router.get("/daily", async (req, res, next) => {
     const [brDisruptRows] = await pool.query(
       `SELECT ${BRANCH_CASE}                                            AS branche,
               SUM(td.canceled)                                        AS canceled,
-              SUM(td.isDelayed = 1 AND td.canceled = 0
-                  AND ${EFF_DELAY} > 2) AS n_delayed,
+              SUM(${IS_DELAYED}) AS n_delayed,
               SUM(td.courseModified = 1 AND td.canceled = 0)         AS n_modified
          FROM trains t
          JOIN train_details td USING (trainNumber, date)
@@ -283,7 +283,9 @@ router.get("/hourly", async (req, res, next) => {
             AND FLOOR((HOUR(t.departureTime) * 60 + MINUTE(t.departureTime)) / 15) <= s.slot)
          )
          JOIN train_sets ts ON ts.trainNumber = t.trainNumber AND ts.date = t.date AND ts.position = 1
+         LEFT JOIN train_details td ON td.trainNumber = t.trainNumber AND td.date = t.date
         WHERE t.date = ? AND t.equipmentStatus = 'ok' ${branchFilter}
+          AND IFNULL(td.canceled, 0) = 0  -- comme /daily et /evolution : un train supprimé n'a pas circulé
         GROUP BY s.slot, materiel
         ORDER BY s.slot`,
       [date]
@@ -302,7 +304,7 @@ router.get("/hourly-disruptions", async (req, res, next) => {
     const [rows] = await pool.query(
       `SELECT FLOOR((HOUR(t.departureTime) * 60 + MINUTE(t.departureTime)) / 15) AS slot,
               SUM(td.canceled)                                                    AS n_canceled,
-              SUM(td.isDelayed = 1 AND td.canceled = 0 AND td.delayMinutes > 2)  AS n_delayed,
+              SUM(${IS_DELAYED})  AS n_delayed,
               SUM(CASE WHEN td.isDelayed = 1 AND td.canceled = 0
                        THEN NULLIF(${EFF_DELAY}, 0)
                        ELSE 0 END)                                               AS total_delay
@@ -371,8 +373,7 @@ router.get("/disruptions", async (req, res, next) => {
       `SELECT t.date,
               COUNT(*)                                                 AS total,
               SUM(td.canceled)                                        AS canceled,
-              SUM(td.isDelayed = 1 AND td.canceled = 0
-                  AND ${EFF_DELAY} > 2) AS n_delayed,
+              SUM(${IS_DELAYED}) AS n_delayed,
               SUM(td.courseModified = 1 AND td.canceled = 0)         AS n_modified
          FROM trains t
          JOIN train_details td USING (trainNumber, date)
@@ -449,25 +450,27 @@ router.get("/disruptions", async (req, res, next) => {
         `SELECT DAYOFWEEK(t.date) AS dow,
                 COUNT(*) AS total,
                 SUM(td.canceled) AS canceled,
-                SUM(td.isDelayed = 1 AND td.canceled = 0 AND td.delayMinutes > 2) AS n_delayed
+                SUM(${IS_DELAYED}) AS n_delayed
            FROM trains t
            JOIN train_details td USING (trainNumber, date)
+           ${stopDelayJoin(IN_RANGE)}
           WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
             AND t.detailStatus = 'ok'
           GROUP BY dow ORDER BY dow`,
-        [end, days - 1, end]
+        [end, days - 1, end, end, days - 1, end]
       ),
       pool.query(
         `SELECT ${BRANCH_CASE} AS branche,
                 COUNT(*) AS total,
                 SUM(td.canceled) AS canceled,
-                SUM(td.isDelayed = 1 AND td.canceled = 0 AND td.delayMinutes > 2) AS n_delayed
+                SUM(${IS_DELAYED}) AS n_delayed
            FROM trains t
            JOIN train_details td USING (trainNumber, date)
+           ${stopDelayJoin(IN_RANGE)}
           WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
             AND t.detailStatus = 'ok' AND ${KNOWN_MISSIONS}
           GROUP BY branche`,
-        [end, days - 1, end]
+        [end, days - 1, end, end, days - 1, end]
       ),
     ]);
 
