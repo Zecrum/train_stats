@@ -171,6 +171,9 @@ Port par défaut : **3051**. CORS configuré via `CORS_ORIGIN` dans `.env`.
 |-----------|------|--------|-------------|
 | `days` | `integer` | `30` | Nombre de jours glissants (max 365) |
 | `end` | `YYYY-MM-DD` | aujourd'hui | Date de fin de la période |
+| `dayType` | `all` \| `weekday` \| `weekend` | `all` | `weekday` = lundi–vendredi hors jours fériés ; `weekend` = samedis, dimanches et jours fériés. Valeur inconnue → `all` |
+
+`GET /api/stats/disruptions` accepte les mêmes paramètres (`days`, `end`, `dayType`). Le filtre s'applique à toutes ses sections : courbe par jour, distribution, gares, jour de semaine, branches.
 
 ```json
 [

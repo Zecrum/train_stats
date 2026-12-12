@@ -26,6 +26,8 @@ const ROUTES = [
   "/api/stats/hourly-disruptions?date=2026-11-28",
   "/api/stats/evolution?days=30&end=2026-11-28",
   "/api/stats/disruptions?days=30&end=2026-11-28",
+  "/api/stats/evolution?days=30&end=2026-11-28&dayType=weekday",
+  "/api/stats/disruptions?days=30&end=2026-11-28&dayType=weekend",
   "/api/stats/trains-day?date=2026-11-28",
   "/api/stats/train-detail?trainNumber=847907&date=2026-11-28",
   "/api/stats/my-trains?trainNumbers=847907,847911&days=30&end=2026-11-28",
@@ -64,6 +66,16 @@ test("my-trains renvoie une entrée par numéro, doublons fusionnés", async () 
   for (const t of Object.values(res.body.trains)) {
     assert.ok(Array.isArray(t.days));
     assert.ok(Array.isArray(t.successor.candidates));
+  }
+});
+
+test("disruptions?dayType=weekday : filtre appliqué à chaque requête de la vue", async () => {
+  calls.length = 0;
+  const res = await request(app).get("/api/stats/disruptions?days=30&end=2026-12-10&dayType=weekday");
+  assert.equal(res.status, 200);
+  assert.ok(calls.length >= 6);
+  for (const { sql } of calls) {
+    assert.ok(sql.includes("DAYOFWEEK(t.date) BETWEEN 2 AND 6 AND t.date NOT IN ('2026-11-11')"), sql);
   }
 });
 

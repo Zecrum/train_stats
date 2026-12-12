@@ -136,7 +136,7 @@ body { background: #0d1117; }
 /* ---------- panels & generic ---------- */
 .db-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 16px 18px; }
 .db-panel-h { font-family: "IBM Plex Mono", monospace; font-size: 12px; font-weight: 700; color: var(--text); text-transform: uppercase; margin-bottom: 14px; letter-spacing: .6px; }
-.db-panel-h .db-ph-right { color: var(--dim); float: right; }
+.db-panel-h .db-ph-right { color: var(--dim); float: right; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 /* metrics strip */
 .db-metrics { display: flex; align-items: center; gap: 30px; flex-wrap: wrap; padding: 18px 26px; margin-bottom: 16px; }

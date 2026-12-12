@@ -48,6 +48,16 @@ const date = ref(TODAY);
 const period = ref(Number(lsGet("rere_period", "7")) || 7);
 watch(period, (p) => lsSet("rere_period", p));
 
+// Type de jour des vues Évolution / Perturbations (les fériés suivent l'offre du dimanche).
+const DAY_TYPES = [
+  { id: "all",     label: "Tous",              title: "Tous les jours" },
+  { id: "weekday", label: "Semaine",           title: "Du lundi au vendredi, hors jours fériés" },
+  { id: "weekend", label: "Week-end & fériés", title: "Samedis, dimanches et jours fériés" },
+];
+const DAY_TYPE_SUFFIX = { all: "", weekday: " · semaine (hors fériés)", weekend: " · week-end & fériés" };
+const dayType = ref(DAY_TYPES.some((t) => t.id === lsGet("rere_daytype")) ? lsGet("rere_daytype") : "all");
+watch(dayType, (t) => lsSet("rere_daytype", t));
+
 const BRANCH_KEYS = ["Chelles", "Tournan", "Villiers", "Central"];
 
 const daily = ref(null);
@@ -84,14 +94,14 @@ async function loadDay() {
 async function loadEvolution() {
   startLoad();
   try {
-    evolution.value = await api.evolution(period.value, date.value);
+    evolution.value = await api.evolution(period.value, date.value, dayType.value);
   } catch (e) { error.value = e.message; }
   finally { endLoad(); }
 }
 async function loadDisruptions() {
   startLoad();
   try {
-    disruptions.value = await api.disruptions(period.value, date.value);
+    disruptions.value = await api.disruptions(period.value, date.value, dayType.value);
   } catch (e) { error.value = e.message; }
   finally { endLoad(); }
 }
@@ -175,7 +185,7 @@ function addToMyTrains(trainNumber) {
 }
 
 watch(date, () => { loadDay(); loadEvolution(); loadDisruptions(); }, { immediate: true });
-watch(period, () => { loadEvolution(); loadDisruptions(); });
+watch([period, dayType], () => { loadEvolution(); loadDisruptions(); });
 watch(branchFilter, loadDay);
 
 // --- Indicateurs vue Horaire ---
@@ -383,16 +393,21 @@ const evoStats = computed(() => {
       </template>
 
       <!-- ===== Vue Évolution ===== -->
-      <template v-else-if="view === 'evolution' && evolution && evoStats">
+      <template v-else-if="view === 'evolution' && evolution">
         <section class="db-panel">
           <div class="db-panel-h">
-            évolution sur période glissante
+            évolution sur période glissante{{ DAY_TYPE_SUFFIX[dayType] }}
             <span class="db-ph-right">
+              <span class="db-period">
+                <button v-for="t in DAY_TYPES" :key="t.id" :class="{ 'is-active': dayType === t.id }" :title="t.title" @click="dayType = t.id">{{ t.label }}</button>
+              </span>
               <span class="db-period">
                 <button v-for="p in [7, 30, 90]" :key="p" :class="{ 'is-active': period === p }" @click="period = p">{{ p }} j</button>
               </span>
             </span>
           </div>
+          <p v-if="!evoStats" class="db-loading">Aucun jour de ce type sur la période</p>
+          <template v-else>
           <div class="db-evo-stats">
             <div class="db-evo-stat">
               <div class="db-evo-v" style="color:var(--c-rerng)">
@@ -415,6 +430,7 @@ const evoStats = computed(() => {
             </div>
           </div>
           <EvolutionChart :evolution="evolution" />
+          </template>
         </section>
       </template>
 
@@ -456,8 +472,19 @@ const evoStats = computed(() => {
         </section>
 
         <section class="db-panel db-chartcard" v-if="disruptions?.evolution">
-          <div class="db-panel-h">taux de perturbation par jour</div>
-          <DisruptionChart :evolution="disruptions.evolution" />
+          <div class="db-panel-h">
+            taux de perturbation par jour{{ DAY_TYPE_SUFFIX[dayType] }}
+            <span class="db-ph-right">
+              <span class="db-period">
+                <button v-for="t in DAY_TYPES" :key="t.id" :class="{ 'is-active': dayType === t.id }" :title="t.title" @click="dayType = t.id">{{ t.label }}</button>
+              </span>
+              <span v-if="!disruptionStats" class="db-period">
+                <button v-for="p in [7, 30, 90]" :key="p" :class="{ 'is-active': period === p }" @click="period = p">{{ p }} j</button>
+              </span>
+            </span>
+          </div>
+          <p v-if="!disruptions.evolution.length" class="db-loading">Aucun jour de ce type sur la période</p>
+          <DisruptionChart v-else :evolution="disruptions.evolution" />
         </section>
 
         <div class="db-row2">

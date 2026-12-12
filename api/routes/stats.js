@@ -2,6 +2,7 @@
 const express = require("express");
 const pool = require("../db");
 const { routeLeg } = require("../routeLeg");
+const { parseDayType, dayTypeWhere } = require("../dayType");
 
 const router = express.Router();
 
@@ -330,12 +331,13 @@ router.get("/hourly-disruptions", async (req, res, next) => {
 });
 
 /* -------------------------------------------------------------------------- */
-/* GET /api/stats/evolution?days=30&end=YYYY-MM-DD                             */
+/* GET /api/stats/evolution?days=30&end=YYYY-MM-DD&dayType=all|weekday|weekend */
 /* -------------------------------------------------------------------------- */
 router.get("/evolution", async (req, res, next) => {
   try {
     const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30));
     const end  = parseDate(req.query.end);
+    const dayFilter = dayTypeWhere(parseDayType(req.query.dayType), end, days);
     const [rows] = await pool.query(
       `SELECT t.date,
               ROUND(100 * SUM(ts.rollingStock = 'RERNG') / COUNT(*)) AS pctRERNG,
@@ -347,6 +349,7 @@ router.get("/evolution", async (req, res, next) => {
          JOIN train_sets ts ON ts.trainNumber = t.trainNumber AND ts.date = t.date AND ts.position = 1
          LEFT JOIN train_details td ON td.trainNumber = t.trainNumber AND td.date = t.date
         WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+          AND ${dayFilter}
           AND t.equipmentStatus = 'ok'
           AND IFNULL(td.canceled, 0) = 0
         GROUP BY t.date
@@ -365,12 +368,14 @@ router.get("/evolution", async (req, res, next) => {
 });
 
 /* -------------------------------------------------------------------------- */
-/* GET /api/stats/disruptions?days=30&end=YYYY-MM-DD                          */
+/* GET /api/stats/disruptions?days=30&end=YYYY-MM-DD&dayType=all|weekday|weekend */
 /* -------------------------------------------------------------------------- */
 router.get("/disruptions", async (req, res, next) => {
   try {
     const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30));
     const end  = parseDate(req.query.end);
+    // Semaine / week-end & fériés : appliqué à toutes les requêtes de la vue.
+    const dayFilter = dayTypeWhere(parseDayType(req.query.dayType), end, days);
 
     const [evoRows] = await pool.query(
       `SELECT t.date,
@@ -382,6 +387,7 @@ router.get("/disruptions", async (req, res, next) => {
          JOIN train_details td USING (trainNumber, date)
          ${stopDelayJoin(IN_RANGE)}
         WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+          AND ${dayFilter}
           AND t.detailStatus = 'ok'
         GROUP BY t.date
         ORDER BY t.date`,
@@ -403,6 +409,7 @@ router.get("/disruptions", async (req, res, next) => {
                  JOIN train_details td USING (trainNumber, date)
                  ${stopDelayJoin(IN_RANGE)}
                 WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+                  AND ${dayFilter}
                   AND t.detailStatus = 'ok'
                   AND td.isDelayed = 1 AND td.canceled = 0
              ) base
@@ -425,6 +432,7 @@ router.get("/disruptions", async (req, res, next) => {
              JOIN train_details td USING (trainNumber, date)
              ${stopDelayJoin(IN_RANGE)}
             WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+              AND ${dayFilter}
               AND t.detailStatus = 'ok'
               AND td.isDelayed = 1 AND td.canceled = 0
          ) sub
@@ -438,6 +446,7 @@ router.get("/disruptions", async (req, res, next) => {
          JOIN train_details td   USING (trainNumber, date)
          JOIN train_stops   stops USING (trainNumber, date)
         WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+          AND ${dayFilter}
           AND t.detailStatus = 'ok'
           AND td.canceled = 0
           AND stops.isDelayed = 1
@@ -458,6 +467,7 @@ router.get("/disruptions", async (req, res, next) => {
            JOIN train_details td USING (trainNumber, date)
            ${stopDelayJoin(IN_RANGE)}
           WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+            AND ${dayFilter}
             AND t.detailStatus = 'ok'
           GROUP BY dow ORDER BY dow`,
         [end, days - 1, end, end, days - 1, end]
@@ -471,6 +481,7 @@ router.get("/disruptions", async (req, res, next) => {
            JOIN train_details td USING (trainNumber, date)
            ${stopDelayJoin(IN_RANGE)}
           WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+            AND ${dayFilter}
             AND t.detailStatus = 'ok' AND ${KNOWN_MISSIONS}
           GROUP BY branche`,
         [end, days - 1, end, end, days - 1, end]

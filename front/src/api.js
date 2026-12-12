@@ -53,8 +53,8 @@ async function post(path, body, { auth = false } = {}) {
 export const api = {
   daily:             (date)         => get("/stats/daily",              { date }),
   hourly:            (date, branch) => get("/stats/hourly",             { date, branch }),
-  evolution:         (days, end)    => get("/stats/evolution",          { days, end }),
-  disruptions:       (days, end)    => get("/stats/disruptions",        { days, end }),
+  evolution:         (days, end, dayType)   => get("/stats/evolution",   { days, end, dayType }),
+  disruptions:       (days, end, dayType)   => get("/stats/disruptions", { days, end, dayType }),
   hourlyDisruptions: (date)         => get("/stats/hourly-disruptions", { date }),
   trainsDay:         (date)         => get("/stats/trains-day",         { date }),
   trainDetail:       (trainNumber, date) => get("/stats/train-detail",  { trainNumber, date }),
