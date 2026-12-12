@@ -11,9 +11,11 @@ const router = express.Router();
 // TONU/NOTU, TINC/NATI = trains Tournan détournés via Villiers/Magenta pendant travaux.
 // DONY/NODY = circulation Villiers détournée via Magenta/Nanterre (même relation que NOMY/MONY).
 // CINY (Haussmann → Chelles), TANE/TONE (Magenta → Tournan), VINY (→ Villiers) = travaux fin nov. 2026.
+// Service annuel 2027 (13/12/2026) : NATU → NETU, TANU → TENU, TYNU = vers Tournan avec arrêt à Pantin
+// (pointe du soir). NATU/TANU restent pour l'historique.
 const BRANCH_DEF = [
   { key: "Chelles",  label: "Chelles–Gournay",   short: "Chelles",  outbound: ["CONY","COPI","CIPI","COHI","CINY"], missions: ["NOCY","CONY","COPI","CIPI","POCI","COHI","HOCI","CINY"]       },
-  { key: "Tournan",  label: "Tournan",            short: "Tournan",  outbound: ["TANU","TINU","TAPA","TOPU","TAVA","TUVA","TONU","TINC","TANE","TONE"], missions: ["NATU","NUTU","TANU","TINU","TAPA","TOPU","PAVU","TAVA","TUVA","HAVA","HUVA","TONU","NOTU","TINC","NATI","TANE","TONE"] },
+  { key: "Tournan",  label: "Tournan",            short: "Tournan",  outbound: ["TANU","TINU","TAPA","TOPU","TAVA","TUVA","TONU","TINC","TANE","TONE","TENU","TYNU"], missions: ["NATU","NUTU","TANU","TINU","TAPA","TOPU","PAVU","TAVA","TUVA","HAVA","HUVA","TONU","NOTU","TINC","NATI","TANE","TONE","NETU","TENU","TYNU"] },
   { key: "Villiers", label: "Villiers-sur-Marne", short: "Villiers", outbound: ["VONY","VOPE","VONE","VOPI","DONY","VINY"],   missions: ["NOVY","VONY","VOPE","POVE","VONE","NOVE","NOPI","VOPI","DONY","NODY","VINY"]       },
   { key: "Central",  label: "Tronçon central",    short: "Central",  outbound: ["MONY"],                            missions: ["NOMY","MONY"]                                                 },
 ];
