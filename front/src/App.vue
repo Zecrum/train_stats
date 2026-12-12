@@ -120,6 +120,29 @@ async function loadTrainHistories() {
 }
 watch([myTrains, period, date], loadTrainHistories, { immediate: true });
 
+// Successeurs proposés pour les trains suivis qui ne circulent plus (changement de service…).
+// Information d'appoint : une erreur ici ne s'affiche pas, la suggestion est simplement absente.
+const trainSuccessors = ref({});
+let successorSeq = 0;
+async function loadTrainSuccessors() {
+  const seq = ++successorSeq;
+  const list = await Promise.all(
+    myTrains.value.map((n) => api.trainSuccessor(n, date.value).catch(() => null))
+  );
+  if (seq === successorSeq) {
+    trainSuccessors.value = Object.fromEntries(list.filter(Boolean).map((s) => [s.trainNumber, s]));
+  }
+}
+watch([myTrains, date], loadTrainSuccessors, { immediate: true });
+
+// Remplace un train suivi par son successeur (ou le retire si le successeur est déjà suivi).
+function replaceMyTrain(oldNumber, newNumber) {
+  myTrains.value = myTrains.value.includes(newNumber)
+    ? myTrains.value.filter((n) => n !== oldNumber)
+    : myTrains.value.map((n) => (n === oldNumber ? newNumber : n));
+  selectedTrain.value = newNumber;
+}
+
 // Depuis le détail d'un train : l'ajoute à « Mes trains » (en retirant le plus ancien si la liste est pleine).
 function addToMyTrains(trainNumber) {
   if (!myTrains.value.includes(trainNumber)) {
@@ -374,7 +397,9 @@ const evoStats = computed(() => {
           v-model:selected="selectedTrain"
           v-model:period="period"
           :histories="trainHistories"
+          :successors="trainSuccessors"
           :date="date"
+          @replace="replaceMyTrain"
         />
       </template>
       <!-- ===== Vue Perturbations ===== -->

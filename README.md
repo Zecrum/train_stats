@@ -82,6 +82,8 @@ Un clic sur une ligne affiche l'historique détaillé du train : indicateurs, r�
 
 Les trains s'ajoutent par numéro ou via **Ajouter à mes trains** dans le détail d'un train ; la liste est mémorisée sur l'appareil (localStorage `rere_my_trains`).
 
+Quand un train suivi ne circule plus (changement de service annuel, travaux), la vue propose le ou les trains qui l'ont remplacé, avec un bouton **remplacer** (voir `/api/stats/train-successor`).
+
 > Les numéros de train sont stables d'un jour de semaine à l'autre pour un même sillon, mais changent souvent le week-end, en travaux et au service annuel.
 
 ---
@@ -189,6 +191,26 @@ Port par défaut : **3051**. CORS configuré via `CORS_ORIGIN` dans `.env`.
       "formation": "um", "material": "RERNG", "hasDetail": true,
       "canceled": false, "modified": false, "delayMinutes": 4
     }
+  ]
+}
+```
+
+### `GET /api/stats/train-successor`
+
+| Paramètre | Type | Défaut | Description |
+|-----------|------|--------|-------------|
+| `trainNumber` | alphanumérique (1–20) | — | Numéro de train (obligatoire, sinon 400) |
+| `end` | `YYYY-MM-DD` | aujourd'hui | Date de référence |
+
+Successeurs probables d'un numéro qui ne circule plus : trains apparus **après** sa dernière circulation prévue (30 j max), même gare de départ, départ à ±15 min, mêmes types de jours (semaine / samedi / dimanche), et **absents le dernier jour** de l'ancien train (sinon ce sont des voisins, pas des remplaçants). Tri : même mission, puis écart horaire, puis nombre de jours. `candidates` est vide si le train circule toujours.
+
+```json
+{
+  "trainNumber": "847907",
+  "lastRun": "2026-12-12",
+  "candidates": [
+    { "trainNumber": "847911", "mission": "TANU", "departureStation": "Paris Haussmann St-Lazare",
+      "arrivalStation": "Tournan", "departureTime": "07:44", "days": 3, "sameMission": true }
   ]
 }
 ```

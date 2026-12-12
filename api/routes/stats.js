@@ -689,6 +689,83 @@ router.get("/train-history", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+/* -------------------------------------------------------------------------- */
+/* GET /api/stats/train-successor?trainNumber=&end=YYYY-MM-DD                  */
+/* -------------------------------------------------------------------------- */
+// Quand un numéro suivi dans « Mes trains » disparaît (changement de service, travaux),
+// propose le(s) train(s) qui l'ont remplacé : apparus après sa dernière circulation,
+// même gare de départ, ±15 min, mêmes types de jours (semaine / samedi / dimanche).
+// Un candidat qui circulait déjà le dernier jour de l'ancien train est un voisin
+// (ex. le train du quart d'heure suivant), pas un successeur : il est exclu.
+const DOW_BY_KIND = { weekday: [2, 3, 4, 5, 6], saturday: [7], sunday: [1] }; // DAYOFWEEK MySQL
+function dayKind(dow) { return dow === 1 ? "sunday" : dow === 7 ? "saturday" : "weekday"; }
+const SUCCESSOR_WINDOW_SEC = 15 * 60;
+const SUCCESSOR_LOOKBACK_DAYS = 30;
+
+router.get("/train-successor", async (req, res, next) => {
+  try {
+    const trainNumber = String(req.query.trainNumber || "").trim();
+    if (!TRAIN_NUMBER_RE.test(trainNumber)) return res.status(400).json({ error: "trainNumber invalide" });
+    const end = parseDate(req.query.end);
+
+    // Profil : 20 dernières circulations prévues jusqu'à `end`.
+    const [profile] = await pool.query(
+      `SELECT date, mission, departureStation,
+              TIME_TO_SEC(TIME(departureTime)) AS depSec,
+              DAYOFWEEK(date)                  AS dow
+         FROM trains
+        WHERE trainNumber = ? AND date <= ?
+        ORDER BY date DESC
+        LIMIT 20`,
+      [trainNumber, end]
+    );
+    res.set("Cache-Control", cacheFor(end));
+    if (!profile.length) return res.json({ trainNumber, lastRun: null, candidates: [] });
+
+    const last = profile[0];
+    const dows = [...new Set(profile.map((p) => dayKind(Number(p.dow))))].flatMap((k) => DOW_BY_KIND[k]);
+
+    const [rows] = await pool.query(
+      `SELECT trainNumber,
+              COUNT(*)                                                    AS days,
+              SUM(mission = ?) / COUNT(*)                                 AS sameMission,
+              CASE WHEN SUM(mission = ?) > 0 THEN ? ELSE MAX(mission) END AS mission,
+              MAX(departureStation)                                       AS departureStation,
+              MAX(arrivalStation)                                         AS arrivalStation,
+              TIME_FORMAT(SEC_TO_TIME(ROUND(AVG(TIME_TO_SEC(TIME(departureTime))))), '%H:%i') AS departureTime,
+              AVG(ABS(TIME_TO_SEC(TIME(departureTime)) - ?))             AS diffSec
+         FROM trains
+        WHERE date > ? AND date <= ?
+          AND date > (? - INTERVAL ${SUCCESSOR_LOOKBACK_DAYS} DAY)
+          AND departureStation = ?
+          AND DAYOFWEEK(date) IN (?)
+          AND ABS(TIME_TO_SEC(TIME(departureTime)) - ?) <= ${SUCCESSOR_WINDOW_SEC}
+          AND trainNumber NOT IN (SELECT trainNumber FROM trains WHERE date = ?)
+        GROUP BY trainNumber
+        ORDER BY sameMission DESC, diffSec ASC, days DESC
+        LIMIT 3`,
+      [
+        last.mission, last.mission, last.mission, last.depSec,
+        last.date, end, end, last.departureStation, dows, last.depSec, last.date,
+      ]
+    );
+
+    res.json({
+      trainNumber,
+      lastRun: last.date,
+      candidates: rows.map((r) => ({
+        trainNumber:      r.trainNumber,
+        mission:          r.mission,
+        departureStation: r.departureStation,
+        arrivalStation:   r.arrivalStation,
+        departureTime:    r.departureTime,
+        days:             Number(r.days),
+        sameMission:      Number(r.sameMission) === 1,
+      })),
+    });
+  } catch (e) { next(e); }
+});
+
 function cacheFor(date) {
   const ageDays = (Date.now() - new Date(date + "T12:00:00").getTime()) / 86_400_000;
   if (ageDays < 1)  return "public, max-age=60";       // aujourd'hui : 1 min

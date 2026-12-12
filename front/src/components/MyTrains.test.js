@@ -58,6 +58,22 @@ describe("MyTrains", () => {
     expect(html).toMatch(/th-mission[^>]*>TINU</);
   });
 
+  it("propose le successeur d'un train qui ne circule plus", async () => {
+    const successors = {
+      "333": { trainNumber: "333", lastRun: "2026-12-12", candidates: [
+        { trainNumber: "444", mission: "TANU", departureStation: "Haussmann", arrivalStation: "Tournan",
+          departureTime: "07:44", days: 3, sameMission: true },
+      ] },
+      "111": { trainNumber: "111", lastRun: "2026-11-27", candidates: [] }, // circule toujours
+    };
+    const html = await render({
+      trainNumbers: ["111", "333"], selected: null, period: 30, histories, successors, date: "2026-12-15",
+    });
+    expect(html).toContain("Le n° 333 ne circule plus depuis le 12/12");
+    expect(html).toContain("07:44 · TANU · n° 444");
+    expect(html.match(/ne circule plus/g)).toHaveLength(1);
+  });
+
   it("sans train suivi, n'affiche que le formulaire", async () => {
     const html = await render({ trainNumbers: [], selected: null, period: 30, histories: {}, date: "2026-11-28" });
     expect(html).toContain("Ajouter");

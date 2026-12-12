@@ -29,6 +29,7 @@ const ROUTES = [
   "/api/stats/trains-day?date=2026-11-28",
   "/api/stats/train-detail?trainNumber=847907&date=2026-11-28",
   "/api/stats/train-history?trainNumber=847907&days=30&end=2026-11-28",
+  "/api/stats/train-successor?trainNumber=847907&end=2026-11-28",
 ];
 
 test("train-history refuse un numéro de train invalide", async () => {

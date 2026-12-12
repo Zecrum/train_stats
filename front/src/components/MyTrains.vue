@@ -2,7 +2,7 @@
 // Vue « Mes trains » : liste de numéros suivis, comparatif de fiabilité, puis historique
 // détaillé du train sélectionné.
 import { ref, computed } from "vue";
-import { pct, summarizeTrainHistory, TRAIN_NUMBER_RE, MAX_MY_TRAINS } from "../utils.js";
+import { pct, fmtShort, summarizeTrainHistory, TRAIN_NUMBER_RE, MAX_MY_TRAINS } from "../utils.js";
 import TrainHistory from "./TrainHistory.vue";
 
 const props = defineProps({
@@ -10,9 +10,13 @@ const props = defineProps({
   selected:     String,  // v-model:selected — train dont l'historique est détaillé
   period:       Number,  // v-model:period — 7 / 30 / 90 j, partagé avec les autres vues Période
   histories:    Object,  // { [trainNumber]: réponse de /api/stats/train-history }
+  successors:   { type: Object, default: () => ({}) }, // { [trainNumber]: réponse de /api/stats/train-successor }
   date:         String,  // fin de période
 });
-const emit = defineEmits(["update:trainNumbers", "update:selected", "update:period"]);
+const emit = defineEmits(["update:trainNumbers", "update:selected", "update:period", "replace"]);
+
+// Successeurs proposés pour un train qui ne circule plus (aucun si le train circule toujours).
+function successorsOf(n) { return props.successors[n]?.candidates ?? []; }
 
 /* ── Ajout / retrait ── */
 const input = ref("");
@@ -118,8 +122,8 @@ const current = computed(() => {
           </tr>
         </thead>
         <tbody>
+          <template v-for="r in rows" :key="r.n">
           <tr
-            v-for="r in rows" :key="r.n"
             :class="{ 'is-selected': current?.trainNumber === r.n }"
             role="button" tabindex="0"
             @click="emit('update:selected', r.n)" @keydown.enter="emit('update:selected', r.n)"
@@ -147,6 +151,25 @@ const current = computed(() => {
               <td colspan="7" class="mt-nodata">{{ r.loaded ? "aucune circulation sur la période" : "chargement…" }}</td>
             </template>
           </tr>
+          <tr v-if="successorsOf(r.n).length" class="mt-succ">
+            <td colspan="9">
+              <span class="mt-succ-msg">
+                ⚠ Le n° {{ r.n }} ne circule plus depuis le {{ fmtShort(successors[r.n].lastRun) }}
+                (changement de service ?). Même horaire depuis :
+              </span>
+              <span class="mt-succ-list">
+                <button
+                  v-for="c in successorsOf(r.n)" :key="c.trainNumber"
+                  class="mt-succ-btn"
+                  :title="`${c.departureStation} → ${c.arrivalStation} · vu ${c.days} jour${c.days > 1 ? 's' : ''}`"
+                  @click="emit('replace', r.n, c.trainNumber)"
+                >
+                  {{ c.departureTime }} · {{ c.mission }} · n° {{ c.trainNumber }} <b>→ remplacer</b>
+                </button>
+              </span>
+            </td>
+          </tr>
+          </template>
         </tbody>
       </table>
     </div>
@@ -217,4 +240,17 @@ const current = computed(() => {
 .mt-star { color: var(--c-nat); }
 .is-bad { color: var(--c-canceled); }
 .mt-nodata { color: var(--faint); font-style: italic; }
+
+/* Successeur proposé (train qui ne circule plus) */
+.mt-table tbody tr.mt-succ { cursor: default; }
+.mt-table tbody tr.mt-succ td { background: none; white-space: normal; padding-top: 0; }
+.mt-succ-msg { font-size: 11px; color: var(--c-delayed); margin-right: 6px; }
+.mt-succ-list { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.mt-succ-btn {
+  font-family: "IBM Plex Mono", monospace; font-size: 11px;
+  padding: 3px 9px; border-radius: 12px; cursor: pointer;
+  background: var(--panel2); color: var(--text); border: 1px solid var(--c-delayed);
+}
+.mt-succ-btn b { color: var(--c-delayed); font-weight: 600; }
+.mt-succ-btn:hover { background: var(--line); }
 </style>

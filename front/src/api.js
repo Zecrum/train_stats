@@ -59,6 +59,7 @@ export const api = {
   trainsDay:         (date)         => get("/stats/trains-day",         { date }),
   trainDetail:       (trainNumber, date) => get("/stats/train-detail",  { trainNumber, date }),
   trainHistory:      (trainNumber, days, end) => get("/stats/train-history", { trainNumber, days, end }),
+  trainSuccessor:    (trainNumber, end)       => get("/stats/train-successor", { trainNumber, end }),
 
   admin: {
     login:          (password)          => post("/admin/login", { password }),
