@@ -104,3 +104,38 @@ export function directionLabel(branch, direction) {
   const b = BRANCH_DIRS.find((x) => x.key === branch);
   return b && b[direction] ? `${b.label} · ${b[direction]}` : "Autres trains";
 }
+
+// --- Carte de chaleur des perturbations (jour de semaine × heure de départ) ---
+export const HEAT_DOW_ORDER  = [2, 3, 4, 5, 6, 7, 1]; // DAYOFWEEK MySQL, lun → dim
+export const HEAT_DOW_LABELS = { 1: "dim.", 2: "lun.", 3: "mar.", 4: "mer.", 5: "jeu.", 6: "ven.", 7: "sam." };
+export const HEAT_MIN_TRAINS = 5; // en dessous, le taux d'une case n'est pas affiché
+
+// Heure de la journée de service : les départs de 0h à 3h suivent ceux de 23h.
+function serviceHour(h) { return h < 4 ? h + 24 : h; }
+
+// cells : [{ dow, hour, total, canceled, delayed }] (API /disruptions → heatmap).
+// metric : "delayed" | "canceled". Renvoie les lignes (jours présents), les colonnes
+// (heures de la première à la dernière circulation) et le taux maximal des cases fiables.
+export function buildHeatmap(cells, metric = "delayed", minTrains = HEAT_MIN_TRAINS) {
+  const valid = (cells || []).filter((c) => HEAT_DOW_LABELS[c.dow] && c.hour >= 0 && c.hour < 24 && c.total > 0);
+  if (!valid.length) return { rows: [], hours: [], max: 0 };
+  const sh = valid.map((c) => serviceHour(c.hour));
+  const hours = [];
+  for (let h = Math.min(...sh); h <= Math.max(...sh); h++) hours.push(h % 24);
+  const byKey = new Map(valid.map((c) => [`${c.dow}-${c.hour}`, c]));
+
+  let max = 0;
+  const rows = HEAT_DOW_ORDER.filter((d) => valid.some((c) => c.dow === d)).map((dow) => ({
+    dow,
+    label: HEAT_DOW_LABELS[dow],
+    cells: hours.map((hour) => {
+      const c = byKey.get(`${dow}-${hour}`);
+      if (!c) return { dow, hour, total: 0, canceled: 0, delayed: 0, rate: null, reliable: false };
+      const reliable = c.total >= minTrains;
+      const rate = Math.round((100 * c[metric]) / c.total);
+      if (reliable && rate > max) max = rate;
+      return { ...c, rate, reliable };
+    }),
+  }));
+  return { rows, hours, max };
+}

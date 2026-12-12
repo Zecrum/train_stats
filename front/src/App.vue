@@ -19,6 +19,7 @@ import MyTrains from "./components/MyTrains.vue";
 import EvolutionChart from "./components/EvolutionChart.vue";
 import DisruptionBar from "./components/DisruptionBar.vue";
 import DisruptionChart from "./components/DisruptionChart.vue";
+import DisruptionHeatmap from "./components/DisruptionHeatmap.vue";
 import AdminPanel from "./components/AdminPanel.vue";
 import LegalNotice from "./components/LegalNotice.vue";
 import CookieBanner from "./components/CookieBanner.vue";
@@ -235,6 +236,15 @@ const distribBuckets = computed(() => {
   ];
 });
 const distribMax = computed(() => Math.max(1, ...distribBuckets.value.map((b) => b.count)));
+
+// Gares les plus touchées : taux de passages en retard (l'API les trie déjà par taux).
+const stationRanking = computed(() => {
+  const rows = (disruptions.value?.stations || [])
+    .filter((s) => s.passages > 0)
+    .map((s) => ({ ...s, rate: Math.round((100 * s.delayed_stops) / s.passages) }));
+  const max = Math.max(1, ...rows.map((s) => s.rate));
+  return rows.map((s) => ({ ...s, barW: Math.round((100 * s.rate) / max) }));
+});
 
 // --- Breakdowns Perturbations ---
 const DOW_ORDER  = [2, 3, 4, 5, 6, 7, 1]; // lun → dim
@@ -487,6 +497,11 @@ const evoStats = computed(() => {
           <DisruptionChart v-else :evolution="disruptions.evolution" />
         </section>
 
+        <section class="db-panel" style="margin-top:14px" v-if="disruptions.heatmap">
+          <div class="db-panel-h">quand ça coince · jour × heure de départ{{ DAY_TYPE_SUFFIX[dayType] }}</div>
+          <DisruptionHeatmap :cells="disruptions.heatmap" />
+        </section>
+
         <div class="db-row2">
           <section class="db-panel">
             <div class="db-panel-h">distribution des retards (période)</div>
@@ -500,13 +515,18 @@ const evoStats = computed(() => {
             <p v-else class="db-loading">Aucun retard sur la période</p>
           </section>
           <section class="db-panel">
-            <div class="db-panel-h">arrêts les plus touchés par les retards</div>
-            <div v-if="disruptions.stations.length" class="db-stations">
-              <div class="db-station-row" v-for="(s, i) in disruptions.stations" :key="s.station">
+            <div class="db-panel-h">gares les plus touchées · % de passages en retard ≥ 3 min</div>
+            <div v-if="stationRanking.length" class="db-stations">
+              <div
+                class="db-station-row"
+                v-for="(s, i) in stationRanking"
+                :key="s.station"
+                :title="`${s.delayed_stops} passages en retard sur ${s.passages}`"
+              >
                 <span class="db-station-rank">{{ i + 1 }}.</span>
                 <span class="db-station-name">{{ s.station }}</span>
-                <div class="db-station-bar"><div class="db-station-fill" :style="{ width: pct(s.delayed_stops, disruptions.stations[0].delayed_stops) + '%' }"></div></div>
-                <span class="db-station-count">{{ s.delayed_stops }}</span>
+                <div class="db-station-bar"><div class="db-station-fill" :style="{ width: s.barW + '%' }"></div></div>
+                <span class="db-station-count">{{ s.rate }}%</span>
               </div>
             </div>
             <p v-else class="db-loading">Aucune donnée sur la période</p>

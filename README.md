@@ -173,7 +173,10 @@ Port par défaut : **3051**. CORS configuré via `CORS_ORIGIN` dans `.env`.
 | `end` | `YYYY-MM-DD` | aujourd'hui | Date de fin de la période |
 | `dayType` | `all` \| `weekday` \| `weekend` | `all` | `weekday` = lundi–vendredi hors jours fériés ; `weekend` = samedis, dimanches et jours fériés. Valeur inconnue → `all` |
 
-`GET /api/stats/disruptions` accepte les mêmes paramètres (`days`, `end`, `dayType`). Le filtre s'applique à toutes ses sections : courbe par jour, distribution, gares, jour de semaine, branches.
+`GET /api/stats/disruptions` accepte les mêmes paramètres (`days`, `end`, `dayType`). Le filtre s'applique à toutes ses sections : courbe par jour, distribution, gares, jour de semaine, branches, carte de chaleur.
+
+- `stations` : les 8 gares au plus fort **taux** de passages en retard > 2 min (`delayed_stops / passages`, arrêts desservis de trains non supprimés). Les gares ayant moins de 10 % des passages de la gare la plus desservie sont écartées.
+- `heatmap` : `[{ dow, hour, total, canceled, delayed }]` par jour de semaine (`DAYOFWEEK` MySQL, 1 = dimanche) et heure de départ. Le front masque le taux des cases de moins de 5 trains.
 
 ```json
 [

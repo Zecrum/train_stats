@@ -55,7 +55,10 @@ function stopDelayJoin(where) {
             GROUP BY trainNumber, date
          ) sd ON sd.trainNumber = t.trainNumber AND sd.date = t.date`;
 }
-const ON_DAY   = "date = ?";                                // params : [date]
+// Classement des gares : seuil minimal de passages, en part de la gare la plus desservie.
+const STATION_MIN_SHARE = 0.1;
+
+const ON_DAY   = "date = ?";                              // params : [date]
 const IN_RANGE = "date BETWEEN (? - INTERVAL ? DAY) AND ?"; // params : [end, days - 1, end]
 
 // train_sets.rollingStock = ENUM('RERNG','MI2N','NAT') — valeurs déjà normalisées.
@@ -440,24 +443,39 @@ router.get("/disruptions", async (req, res, next) => {
       [end, days - 1, end, end, days - 1, end]
     );
 
+    // Gares les plus touchées, en taux : part des passages (arrêts desservis de trains non
+    // supprimés) avec plus de 2 min de retard — même seuil que IS_DELAYED. Le collecteur marque
+    // isDelayed dès 1 min, d'où le calcul du retard ici. Les gares peu desservies (moins de
+    // STATION_MIN_SHARE des passages de la gare la plus fréquentée) sont écartées : 2 trains
+    // sur 2 en retard ne font pas un classement.
     const [stationRows] = await pool.query(
-      `SELECT stops.station, COUNT(*) AS delayed_stops
-         FROM trains t
-         JOIN train_details td   USING (trainNumber, date)
-         JOIN train_stops   stops USING (trainNumber, date)
-        WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
-          AND ${dayFilter}
-          AND t.detailStatus = 'ok'
-          AND td.canceled = 0
-          AND stops.isDelayed = 1
-          AND stops.isDeleted = 0
-        GROUP BY stops.station
-        ORDER BY delayed_stops DESC
+      `SELECT station, passages, delayed_stops
+         FROM (
+           SELECT stops.station,
+                  COUNT(*) AS passages,
+                  SUM(stops.isDelayed = 1 AND stops.realTime IS NOT NULL
+                      AND ROUND((TIME_TO_SEC(stops.realTime) - TIME_TO_SEC(stops.scheduledTime)) / 60) > 2
+                  ) AS delayed_stops,
+                  MAX(COUNT(*)) OVER () AS max_passages
+             FROM trains t
+             JOIN train_details td   USING (trainNumber, date)
+             JOIN train_stops   stops USING (trainNumber, date)
+            WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+              AND ${dayFilter}
+              AND t.detailStatus = 'ok'
+              AND td.canceled = 0
+              AND stops.isDeleted = 0
+              AND stops.station IS NOT NULL
+            GROUP BY stops.station
+         ) s
+        WHERE passages >= ${STATION_MIN_SHARE} * max_passages
+          AND delayed_stops > 0
+        ORDER BY delayed_stops / passages DESC, passages DESC
         LIMIT 8`,
       [end, days - 1, end]
     );
 
-    const [[dowRows], [branchDisruptRows]] = await Promise.all([
+    const [[dowRows], [branchDisruptRows], [heatRows]] = await Promise.all([
       pool.query(
         `SELECT DAYOFWEEK(t.date) AS dow,
                 COUNT(*) AS total,
@@ -486,6 +504,23 @@ router.get("/disruptions", async (req, res, next) => {
           GROUP BY branche`,
         [end, days - 1, end, end, days - 1, end]
       ),
+      // Carte de chaleur jour de semaine × heure de départ.
+      pool.query(
+        `SELECT DAYOFWEEK(t.date)      AS dow,
+                HOUR(t.departureTime)  AS hour,
+                COUNT(*)               AS total,
+                SUM(td.canceled)       AS canceled,
+                SUM(${IS_DELAYED})     AS n_delayed
+           FROM trains t
+           JOIN train_details td USING (trainNumber, date)
+           ${stopDelayJoin(IN_RANGE)}
+          WHERE t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+            AND ${dayFilter}
+            AND t.detailStatus = 'ok'
+            AND t.departureTime IS NOT NULL
+          GROUP BY dow, hour`,
+        [end, days - 1, end, end, days - 1, end]
+      ),
     ]);
 
     res.set("Cache-Control", cacheFor(end));
@@ -506,7 +541,15 @@ router.get("/disruptions", async (req, res, next) => {
       },
       stations: stationRows.map((r) => ({
         station:       r.station,
-        delayed_stops: Number(r.delayed_stops),
+        passages:      Number(r.passages)      || 0,
+        delayed_stops: Number(r.delayed_stops) || 0,
+      })),
+      heatmap: heatRows.map((r) => ({
+        dow:      Number(r.dow),
+        hour:     Number(r.hour),
+        total:    Number(r.total)     || 0,
+        canceled: Number(r.canceled)  || 0,
+        delayed:  Number(r.n_delayed) || 0,
       })),
       byWeekday: dowRows.map((r) => ({
         dow:     r.dow,

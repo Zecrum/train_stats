@@ -79,6 +79,18 @@ test("disruptions?dayType=weekday : filtre appliqué à chaque requête de la vu
   }
 });
 
+test("disruptions : gares classées en taux (seuil > 2 min, gares peu desservies écartées) + carte de chaleur", async () => {
+  calls.length = 0;
+  const res = await request(app).get("/api/stats/disruptions?days=30&end=2026-12-10");
+  assert.equal(res.status, 200);
+  const stations = calls.find((c) => c.sql.includes("max_passages"));
+  assert.ok(stations, "requête gares");
+  assert.match(stations.sql, /\/ 60\) > 2/);
+  assert.match(stations.sql, /ORDER BY delayed_stops \/ passages DESC/);
+  assert.ok(calls.some((c) => /GROUP BY dow, hour/.test(c.sql)), "requête carte de chaleur");
+  assert.ok(Array.isArray(res.body.heatmap));
+});
+
 for (const url of ROUTES) {
   test(`${url} : placeholders et paramètres concordent`, async () => {
     calls.length = 0;

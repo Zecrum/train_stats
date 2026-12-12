@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { pct, fmtShort, addDays, summarizeTrainHistory } from "./utils";
+import { pct, fmtShort, addDays, summarizeTrainHistory, buildHeatmap } from "./utils";
 
 describe("pct", () => {
   it("arrondit le pourcentage", () => {
@@ -86,5 +86,37 @@ describe("summarizeTrainHistory", () => {
     expect(s.mission).toBe("TANU");
     expect(s.departureTime).toBe("07:42");
     expect(s.days).toBe(3);
+  });
+});
+
+describe("buildHeatmap", () => {
+  const cells = [
+    { dow: 2, hour: 7, total: 40, canceled: 2, delayed: 10 },
+    { dow: 2, hour: 0, total: 6,  canceled: 0, delayed: 3 },
+    { dow: 1, hour: 9, total: 3,  canceled: 0, delayed: 3 },
+    { dow: 9, hour: 7, total: 10, canceled: 0, delayed: 10 },
+  ];
+
+  it("ordonne lun → dim et place les départs après minuit en fin de journée", () => {
+    const h = buildHeatmap(cells);
+    expect(h.rows.map((r) => r.label)).toEqual(["lun.", "dim."]);
+    expect(h.hours[0]).toBe(7);
+    expect(h.hours.at(-1)).toBe(0);
+    expect(h.hours).toHaveLength(18); // 7h → 0h
+  });
+
+  it("calcule le taux par case et ignore les cases trop peu fournies pour le maximum", () => {
+    const h = buildHeatmap(cells);
+    const lun7 = h.rows[0].cells[0];
+    expect(lun7).toMatchObject({ rate: 25, reliable: true });
+    const dim9 = h.rows[1].cells[2];
+    expect(dim9).toMatchObject({ rate: 100, reliable: false });
+    expect(h.max).toBe(50); // lun. 0h : 3/6, la case dim. 9h (3 trains) ne compte pas
+    expect(buildHeatmap(cells, "canceled").max).toBe(5);
+  });
+
+  it("case sans train : rate null ; données vides : grille vide", () => {
+    expect(buildHeatmap(cells).rows[1].cells[0]).toMatchObject({ total: 0, rate: null });
+    expect(buildHeatmap([])).toEqual({ rows: [], hours: [], max: 0 });
   });
 });
