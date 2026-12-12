@@ -1,6 +1,7 @@
 "use strict";
 const express = require("express");
 const pool = require("../db");
+const { routeLeg } = require("../routeLeg");
 
 const router = express.Router();
 
@@ -626,144 +627,269 @@ router.get("/train-detail", async (req, res, next) => {
 });
 
 /* -------------------------------------------------------------------------- */
-/* GET /api/stats/train-history?trainNumber=&days=30&end=YYYY-MM-DD           */
+/* GET /api/stats/my-trains?trainNumbers=a,b,c&days=30&end=YYYY-MM-DD          */
 /* -------------------------------------------------------------------------- */
-// Une ligne par jour de circulation d'un même numéro de train (vue « Mon train »).
+// Vue « Mes trains » : en un seul appel, pour chaque numéro suivi, son historique jour par
+// jour sur la période et ses successeurs probables s'il ne circule plus.
 // Les numéros sont stables d'un jour à l'autre pour un même sillon, mais changent
 // au service annuel et souvent le week-end / en travaux.
 const TRAIN_NUMBER_RE = /^[0-9A-Za-z]{1,20}$/;
+const MAX_MY_TRAINS = 15;
 
-router.get("/train-history", async (req, res, next) => {
-  try {
-    const trainNumber = String(req.query.trainNumber || "").trim();
-    if (!TRAIN_NUMBER_RE.test(trainNumber)) return res.status(400).json({ error: "trainNumber invalide" });
-    const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30));
-    const end  = parseDate(req.query.end);
+// Historique : une ligne par (train, jour) sur la période.
+async function trainHistoryRows(trainNumbers, days, end) {
+  const [rows] = await pool.query(
+    `SELECT t.trainNumber,
+            t.date,
+            t.mission,
+            ${BRANCH_CASE}                        AS branche,
+            t.departureStation,
+            t.arrivalStation,
+            TIME_FORMAT(t.departureTime, '%H:%i') AS departureTime,
+            TIME_FORMAT(t.arrivalTime,   '%H:%i') AS arrivalTime,
+            LOWER(t.formation)                    AS formation,
+            ts.rollingStock                       AS material,
+            t.detailStatus = 'ok'                 AS hasDetail,
+            IFNULL(td.canceled, 0)                AS canceled,
+            IFNULL(td.courseModified, 0)          AS modified,
+            CASE WHEN td.isDelayed = 1 AND IFNULL(td.canceled, 0) = 0
+                 THEN NULLIF(${EFF_DELAY}, 0)
+                 ELSE NULL END                    AS delayMinutes
+       FROM trains t
+       LEFT JOIN train_sets ts ON ts.trainNumber = t.trainNumber AND ts.date = t.date AND ts.position = 1
+       LEFT JOIN train_details td ON td.trainNumber = t.trainNumber AND td.date = t.date
+       ${stopDelayJoin(`trainNumber IN (?) AND ${IN_RANGE}`)}
+      WHERE t.trainNumber IN (?) AND t.date BETWEEN (? - INTERVAL ? DAY) AND ?
+      ORDER BY t.trainNumber, t.date DESC`,
+    [trainNumbers, end, days - 1, end, trainNumbers, end, days - 1, end]
+  );
+  return rows.map((r) => {
+    const mdir = MISSION_DIR[r.mission] || {};
+    return {
+      trainNumber:      r.trainNumber,
+      date:             r.date,
+      mission:          r.mission,
+      branch:           r.branche,
+      direction:        mdir.direction || null,
+      departureStation: r.departureStation,
+      arrivalStation:   r.arrivalStation,
+      departureTime:    r.departureTime,
+      arrivalTime:      r.arrivalTime,
+      formation:        r.formation || null,
+      material:         r.material || null,
+      hasDetail:        !!r.hasDetail,
+      canceled:         !!r.canceled,
+      modified:         !!r.modified,
+      delayMinutes:     r.delayMinutes != null ? Number(r.delayMinutes) : null,
+    };
+  });
+}
 
-    const [rows] = await pool.query(
-      `SELECT t.date,
-              t.mission,
-              ${BRANCH_CASE}                        AS branche,
-              t.departureStation,
-              t.arrivalStation,
-              TIME_FORMAT(t.departureTime, '%H:%i') AS departureTime,
-              TIME_FORMAT(t.arrivalTime,   '%H:%i') AS arrivalTime,
-              LOWER(t.formation)                    AS formation,
-              ts.rollingStock                       AS material,
-              t.detailStatus = 'ok'                 AS hasDetail,
-              IFNULL(td.canceled, 0)                AS canceled,
-              IFNULL(td.courseModified, 0)          AS modified,
-              CASE WHEN td.isDelayed = 1 AND IFNULL(td.canceled, 0) = 0
-                   THEN NULLIF(${EFF_DELAY}, 0)
-                   ELSE NULL END                    AS delayMinutes
-         FROM trains t
-         LEFT JOIN train_sets ts ON ts.trainNumber = t.trainNumber AND ts.date = t.date AND ts.position = 1
-         LEFT JOIN train_details td ON td.trainNumber = t.trainNumber AND td.date = t.date
-         ${stopDelayJoin(`trainNumber = ? AND ${IN_RANGE}`)}
-        WHERE t.trainNumber = ? AND t.date BETWEEN (? - INTERVAL ? DAY) AND ?
-        ORDER BY t.date DESC`,
-      [trainNumber, end, days - 1, end, trainNumber, end, days - 1, end]
-    );
-
-    res.set("Cache-Control", cacheFor(end));
-    res.json({
-      trainNumber,
-      days: rows.map((r) => {
-        const mdir = MISSION_DIR[r.mission] || {};
-        return {
-          date:             r.date,
-          mission:          r.mission,
-          branch:           r.branche,
-          direction:        mdir.direction || null,
-          departureStation: r.departureStation,
-          arrivalStation:   r.arrivalStation,
-          departureTime:    r.departureTime,
-          arrivalTime:      r.arrivalTime,
-          formation:        r.formation || null,
-          material:         r.material || null,
-          hasDetail:        !!r.hasDetail,
-          canceled:         !!r.canceled,
-          modified:         !!r.modified,
-          delayMinutes:     r.delayMinutes != null ? Number(r.delayMinutes) : null,
-        };
-      }),
-    });
-  } catch (e) { next(e); }
-});
-
-/* -------------------------------------------------------------------------- */
-/* GET /api/stats/train-successor?trainNumber=&end=YYYY-MM-DD                  */
-/* -------------------------------------------------------------------------- */
-// Quand un numéro suivi dans « Mes trains » disparaît (changement de service, travaux),
-// propose le(s) train(s) qui l'ont remplacé : apparus après sa dernière circulation,
-// même gare de départ, ±15 min, mêmes types de jours (semaine / samedi / dimanche).
-// Un candidat qui circulait déjà le dernier jour de l'ancien train est un voisin
-// (ex. le train du quart d'heure suivant), pas un successeur : il est exclu.
+// Successeurs d'un numéro qui ne circule plus (changement de service, travaux) : trains
+// apparus après sa dernière circulation, même gare de départ, ±15 min, mêmes types de jours
+// (semaine / samedi / dimanche). Un candidat qui circulait déjà le dernier jour de l'ancien
+// train est un voisin (ex. le train du quart d'heure suivant), pas un successeur : exclu.
 const DOW_BY_KIND = { weekday: [2, 3, 4, 5, 6], saturday: [7], sunday: [1] }; // DAYOFWEEK MySQL
 function dayKind(dow) { return dow === 1 ? "sunday" : dow === 7 ? "saturday" : "weekday"; }
 const SUCCESSOR_WINDOW_SEC = 15 * 60;
 const SUCCESSOR_LOOKBACK_DAYS = 30;
 
-router.get("/train-successor", async (req, res, next) => {
+async function findSuccessors(trainNumber, end) {
+  // Profil : 20 dernières circulations prévues jusqu'à `end`.
+  const [profile] = await pool.query(
+    `SELECT date, mission, departureStation,
+            TIME_TO_SEC(TIME(departureTime)) AS depSec,
+            DAYOFWEEK(date)                  AS dow
+       FROM trains
+      WHERE trainNumber = ? AND date <= ?
+      ORDER BY date DESC
+      LIMIT 20`,
+    [trainNumber, end]
+  );
+  if (!profile.length) return { lastRun: null, candidates: [] };
+
+  const last = profile[0];
+  const dows = [...new Set(profile.map((p) => dayKind(Number(p.dow))))].flatMap((k) => DOW_BY_KIND[k]);
+
+  const [rows] = await pool.query(
+    `SELECT trainNumber,
+            COUNT(*)                                                    AS days,
+            SUM(mission = ?) / COUNT(*)                                 AS sameMission,
+            CASE WHEN SUM(mission = ?) > 0 THEN ? ELSE MAX(mission) END AS mission,
+            MAX(departureStation)                                       AS departureStation,
+            MAX(arrivalStation)                                         AS arrivalStation,
+            TIME_FORMAT(SEC_TO_TIME(ROUND(AVG(TIME_TO_SEC(TIME(departureTime))))), '%H:%i') AS departureTime,
+            AVG(ABS(TIME_TO_SEC(TIME(departureTime)) - ?))             AS diffSec
+       FROM trains
+      WHERE date > ? AND date <= ?
+        AND date > (? - INTERVAL ${SUCCESSOR_LOOKBACK_DAYS} DAY)
+        AND departureStation = ?
+        AND DAYOFWEEK(date) IN (?)
+        AND ABS(TIME_TO_SEC(TIME(departureTime)) - ?) <= ${SUCCESSOR_WINDOW_SEC}
+        AND trainNumber NOT IN (SELECT trainNumber FROM trains WHERE date = ?)
+      GROUP BY trainNumber
+      ORDER BY sameMission DESC, diffSec ASC, days DESC
+      LIMIT 3`,
+    [
+      last.mission, last.mission, last.mission, last.depSec,
+      last.date, end, end, last.departureStation, dows, last.depSec, last.date,
+    ]
+  );
+
+  return {
+    lastRun: last.date,
+    candidates: rows.map((r) => ({
+      trainNumber:      r.trainNumber,
+      mission:          r.mission,
+      departureStation: r.departureStation,
+      arrivalStation:   r.arrivalStation,
+      departureTime:    r.departureTime,
+      days:             Number(r.days),
+      sameMission:      Number(r.sameMission) === 1,
+    })),
+  };
+}
+
+router.get("/my-trains", async (req, res, next) => {
   try {
-    const trainNumber = String(req.query.trainNumber || "").trim();
-    if (!TRAIN_NUMBER_RE.test(trainNumber)) return res.status(400).json({ error: "trainNumber invalide" });
-    const end = parseDate(req.query.end);
+    const trainNumbers = [...new Set(
+      String(req.query.trainNumbers || "").split(",").map((s) => s.trim()).filter(Boolean)
+    )];
+    if (!trainNumbers.length || trainNumbers.length > MAX_MY_TRAINS || !trainNumbers.every((n) => TRAIN_NUMBER_RE.test(n))) {
+      return res.status(400).json({ error: `trainNumbers : 1 à ${MAX_MY_TRAINS} numéros valides, séparés par des virgules` });
+    }
+    const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30));
+    const end  = parseDate(req.query.end);
+    const route = parseRoute(req.query);
 
-    // Profil : 20 dernières circulations prévues jusqu'à `end`.
-    const [profile] = await pool.query(
-      `SELECT date, mission, departureStation,
-              TIME_TO_SEC(TIME(departureTime)) AS depSec,
-              DAYOFWEEK(date)                  AS dow
-         FROM trains
-        WHERE trainNumber = ? AND date <= ?
-        ORDER BY date DESC
-        LIMIT 20`,
-      [trainNumber, end]
-    );
+    const [historyRows, successors, stopRows] = await Promise.all([
+      trainHistoryRows(trainNumbers, days, end),
+      Promise.all(trainNumbers.map((n) => findSuccessors(n, end))),
+      route ? routeStopRows(trainNumbers, days, end, route) : [],
+    ]);
+
+    // Arrêts aux deux gares du trajet, par (train, jour).
+    const stopsByDay = new Map();
+    for (const s of stopRows) {
+      const key = `${s.trainNumber}|${s.date}`;
+      if (!stopsByDay.has(key)) stopsByDay.set(key, {});
+      stopsByDay.get(key)[s.station] = s;
+    }
+
+    const trains = Object.fromEntries(trainNumbers.map((n, i) => [n, { days: [], successor: successors[i] }]));
+    for (const { trainNumber, ...day } of historyRows) {
+      if (route) day.route = routeLeg(stopsByDay.get(`${trainNumber}|${day.date}`), route, day.delayMinutes);
+      trains[trainNumber]?.days.push(day);
+    }
+
     res.set("Cache-Control", cacheFor(end));
-    if (!profile.length) return res.json({ trainNumber, lastRun: null, candidates: [] });
+    res.json(route ? { route, trains } : { trains });
+  } catch (e) { next(e); }
+});
 
-    const last = profile[0];
-    const dows = [...new Set(profile.map((p) => dayKind(Number(p.dow))))].flatMap((k) => DOW_BY_KIND[k]);
+/* ── Trajet personnalisé : gares de montée / descente de l'usager ─────────── */
+// Valable dans les deux sens (voir routeLeg). Les noms viennent de /stations.
+const STATION_MAX_LEN = 100;
+function parseStation(v) {
+  const s = String(v || "").trim();
+  return s && s.length <= STATION_MAX_LEN ? s : null;
+}
+function parseRoute(query) {
+  const from = parseStation(query.from);
+  const to   = parseStation(query.to);
+  return from && to && from !== to ? { from, to } : null;
+}
+
+// Arrêts des trains suivis aux deux gares du trajet, sur la période.
+async function routeStopRows(trainNumbers, days, end, { from, to }) {
+  const [rows] = await pool.query(
+    `SELECT trainNumber, date, station, position,
+            TIME_FORMAT(scheduledTime, '%H:%i') AS scheduledTime,
+            TIME_FORMAT(realTime,      '%H:%i') AS realTime,
+            isDelayed, isDeleted
+       FROM train_stops
+      WHERE trainNumber IN (?) AND ${IN_RANGE} AND station IN (?, ?)`,
+    [trainNumbers, end, days - 1, end, from, to]
+  );
+  return rows;
+}
+
+/* -------------------------------------------------------------------------- */
+/* GET /api/stats/stations                                                     */
+/* -------------------------------------------------------------------------- */
+// Gares desservies ces 30 derniers jours (noms tels qu'enregistrés dans train_stops).
+router.get("/stations", async (_req, res, next) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT DISTINCT station
+         FROM train_stops
+        WHERE date >= (CURDATE() - INTERVAL 30 DAY) AND station IS NOT NULL AND station <> ''
+        ORDER BY station`
+    );
+    res.set("Cache-Control", "public, max-age=86400");
+    res.json(rows.map((r) => r.station));
+  } catch (e) { next(e); }
+});
+
+/* -------------------------------------------------------------------------- */
+/* GET /api/stats/route-trains?from=&to=&end=YYYY-MM-DD                         */
+/* -------------------------------------------------------------------------- */
+// Trains qui desservent `from` puis `to` (dans cet ordre), avec leur horaire habituel aux
+// deux gares — pour le sélecteur de « Mes trains ». Fenêtre : 14 jours jusqu'à `end`,
+// mêmes types de jours que `end` (semaine / samedi / dimanche). Seuls les trains vus lors
+// des derniers jours de ce type sont gardés, pour ne pas mêler l'ancienne grille
+// (ex. avant un changement de service) à la nouvelle.
+const ROUTE_TRAINS_WINDOW_DAYS = 14;
+
+function shiftDate(dateStr, n) {
+  const d = new Date(dateStr + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+router.get("/route-trains", async (req, res, next) => {
+  try {
+    const route = parseRoute(req.query);
+    if (!route) return res.status(400).json({ error: "from et to requis (deux gares différentes)" });
+    const end  = parseDate(req.query.end);
+    const kind = dayKind(new Date(end + "T12:00:00Z").getUTCDay() + 1); // getUTCDay 0 = dim. ; DAYOFWEEK 1 = dim.
 
     const [rows] = await pool.query(
-      `SELECT trainNumber,
-              COUNT(*)                                                    AS days,
-              SUM(mission = ?) / COUNT(*)                                 AS sameMission,
-              CASE WHEN SUM(mission = ?) > 0 THEN ? ELSE MAX(mission) END AS mission,
-              MAX(departureStation)                                       AS departureStation,
-              MAX(arrivalStation)                                         AS arrivalStation,
-              TIME_FORMAT(SEC_TO_TIME(ROUND(AVG(TIME_TO_SEC(TIME(departureTime))))), '%H:%i') AS departureTime,
-              AVG(ABS(TIME_TO_SEC(TIME(departureTime)) - ?))             AS diffSec
-         FROM trains
-        WHERE date > ? AND date <= ?
-          AND date > (? - INTERVAL ${SUCCESSOR_LOOKBACK_DAYS} DAY)
-          AND departureStation = ?
-          AND DAYOFWEEK(date) IN (?)
-          AND ABS(TIME_TO_SEC(TIME(departureTime)) - ?) <= ${SUCCESSOR_WINDOW_SEC}
-          AND trainNumber NOT IN (SELECT trainNumber FROM trains WHERE date = ?)
-        GROUP BY trainNumber
-        ORDER BY sameMission DESC, diffSec ASC, days DESC
-        LIMIT 3`,
-      [
-        last.mission, last.mission, last.mission, last.depSec,
-        last.date, end, end, last.departureStation, dows, last.depSec, last.date,
-      ]
+      `SELECT a.trainNumber,
+              MAX(t.mission) AS mission,
+              COUNT(*)       AS days,
+              MAX(a.date)    AS lastDate,
+              TIME_FORMAT(SEC_TO_TIME(ROUND(AVG(TIME_TO_SEC(a.scheduledTime)))), '%H:%i') AS boardTime,
+              TIME_FORMAT(SEC_TO_TIME(ROUND(AVG(TIME_TO_SEC(b.scheduledTime)))), '%H:%i') AS alightTime
+         FROM train_stops a
+         JOIN train_stops b ON b.trainNumber = a.trainNumber AND b.date = a.date
+                           AND b.station = ? AND b.position > a.position
+         JOIN trains t ON t.trainNumber = a.trainNumber AND t.date = a.date
+        WHERE a.station = ?
+          AND a.date BETWEEN (? - INTERVAL ${ROUTE_TRAINS_WINDOW_DAYS - 1} DAY) AND ?
+          AND DAYOFWEEK(a.date) IN (?)
+        GROUP BY a.trainNumber
+        ORDER BY boardTime`,
+      [route.to, route.from, end, end, DOW_BY_KIND[kind]]
     );
 
+    const latest = rows.reduce((m, r) => (r.lastDate > m ? r.lastDate : m), "");
+    const cutoff = latest ? shiftDate(latest, -3) : "";
+
+    res.set("Cache-Control", cacheFor(end));
     res.json({
-      trainNumber,
-      lastRun: last.date,
-      candidates: rows.map((r) => ({
-        trainNumber:      r.trainNumber,
-        mission:          r.mission,
-        departureStation: r.departureStation,
-        arrivalStation:   r.arrivalStation,
-        departureTime:    r.departureTime,
-        days:             Number(r.days),
-        sameMission:      Number(r.sameMission) === 1,
-      })),
+      ...route,
+      dayKind: kind,
+      trains: rows
+        .filter((r) => !cutoff || r.lastDate >= cutoff)
+        .map((r) => ({
+          trainNumber: r.trainNumber,
+          mission:     r.mission,
+          branch:      MISSION_DIR[r.mission]?.branchShort || null, // (pas de BRANCH_CASE : GROUP BY strict MySQL 8)
+          boardTime:   r.boardTime,
+          alightTime:  r.alightTime,
+          days:        Number(r.days),
+        })),
     });
   } catch (e) { next(e); }
 });

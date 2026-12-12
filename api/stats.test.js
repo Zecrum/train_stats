@@ -28,13 +28,43 @@ const ROUTES = [
   "/api/stats/disruptions?days=30&end=2026-11-28",
   "/api/stats/trains-day?date=2026-11-28",
   "/api/stats/train-detail?trainNumber=847907&date=2026-11-28",
-  "/api/stats/train-history?trainNumber=847907&days=30&end=2026-11-28",
-  "/api/stats/train-successor?trainNumber=847907&end=2026-11-28",
+  "/api/stats/my-trains?trainNumbers=847907,847911&days=30&end=2026-11-28",
+  "/api/stats/my-trains?trainNumbers=847907&days=30&end=2026-11-28&from=Rosny-Bois-Perrier&to=Haussmann%20Saint-Lazare",
+  "/api/stats/stations",
+  "/api/stats/route-trains?from=Rosny-Bois-Perrier&to=Haussmann%20Saint-Lazare&end=2026-12-15",
 ];
 
-test("train-history refuse un numéro de train invalide", async () => {
-  const res = await request(app).get("/api/stats/train-history?trainNumber=1' OR '1");
-  assert.equal(res.status, 400);
+test("route-trains exige deux gares différentes", async () => {
+  for (const q of ["from=Rosny", "to=Rosny", "from=Rosny&to=Rosny", `from=${"x".repeat(101)}&to=Rosny`]) {
+    const res = await request(app).get(`/api/stats/route-trains?${q}`);
+    assert.equal(res.status, 400, q);
+  }
+});
+
+test("my-trains avec trajet : renvoie le trajet et un champ route par jour", async () => {
+  const res = await request(app).get(
+    "/api/stats/my-trains?trainNumbers=847907&from=Rosny-Bois-Perrier&to=Haussmann%20Saint-Lazare"
+  );
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.route, { from: "Rosny-Bois-Perrier", to: "Haussmann Saint-Lazare" });
+});
+
+test("my-trains refuse un numéro invalide, une liste vide ou plus de 15 numéros", async () => {
+  const many = Array.from({ length: 16 }, (_, i) => 100000 + i).join(",");
+  for (const q of ["trainNumbers=1' OR '1", "trainNumbers=", `trainNumbers=${many}`]) {
+    const res = await request(app).get(`/api/stats/my-trains?${q}`);
+    assert.equal(res.status, 400, q);
+  }
+});
+
+test("my-trains renvoie une entrée par numéro, doublons fusionnés", async () => {
+  const res = await request(app).get("/api/stats/my-trains?trainNumbers=847907,847911,847907");
+  assert.equal(res.status, 200);
+  assert.deepEqual(Object.keys(res.body.trains), ["847907", "847911"]);
+  for (const t of Object.values(res.body.trains)) {
+    assert.ok(Array.isArray(t.days));
+    assert.ok(Array.isArray(t.successor.candidates));
+  }
 });
 
 for (const url of ROUTES) {

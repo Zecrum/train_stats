@@ -58,8 +58,10 @@ export const api = {
   hourlyDisruptions: (date)         => get("/stats/hourly-disruptions", { date }),
   trainsDay:         (date)         => get("/stats/trains-day",         { date }),
   trainDetail:       (trainNumber, date) => get("/stats/train-detail",  { trainNumber, date }),
-  trainHistory:      (trainNumber, days, end) => get("/stats/train-history", { trainNumber, days, end }),
-  trainSuccessor:    (trainNumber, end)       => get("/stats/train-successor", { trainNumber, end }),
+  myTrains:          (trainNumbers, days, end, route) =>
+    get("/stats/my-trains", { trainNumbers: trainNumbers.join(","), days, end, from: route?.from, to: route?.to }),
+  stations:          ()                => get("/stats/stations"),
+  routeTrains:       (from, to, end)   => get("/stats/route-trains", { from, to, end }),
 
   admin: {
     login:          (password)          => post("/admin/login", { password }),

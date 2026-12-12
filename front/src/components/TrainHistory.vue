@@ -5,12 +5,20 @@ import { pct, fmtShort, summarizeTrainHistory } from "../utils.js";
 import TrainDetailPanel from "./TrainDetailPanel.vue";
 
 const props = defineProps({
-  history: Object,  // réponse de /api/stats/train-history
+  history: Object,  // { trainNumber, days } — jours renvoyés par /api/stats/my-trains
+  route:   Object,  // trajet personnalisé { from, to } ou null : stats à ces gares
   period:  Number,
   date:    String,  // fin de période
 });
 
-const summary = computed(() => (props.history?.days.length ? summarizeTrainHistory(props.history.days) : null));
+const summary = computed(() =>
+  props.history?.days.length ? summarizeTrainHistory(props.history.days, { route: !!props.route }) : null
+);
+// Avec trajet, le tronçon du jour (null : le train ne passe pas par les deux gares).
+const legOf = (d) => (props.route ? d.route : null);
+// Jour « non desservi » pour l'usager : détail connu, train non supprimé, mais gare sautée ou hors parcours.
+const notServed = (d) => !!props.route && d.hasDetail && !d.canceled && (!d.route || d.route.skipped);
+const dayDelay = (d) => (props.route ? d.route?.delay : d.delayMinutes);
 
 const MATS = [
   { key: "RERNG", label: "RER NG", color: "var(--c-rerng)" },
@@ -36,8 +44,13 @@ const selectedDate = ref(null);
     <section class="db-panel th-id">
       <span class="th-mission">{{ summary.mission }}</span>
       <span class="th-num">n° {{ history.trainNumber }}</span>
-      <span class="th-route">
+      <span v-if="summary.leg" class="th-route">
+        <b>{{ summary.leg.boardTime }} {{ summary.leg.board }} → {{ summary.leg.alightTime }} {{ summary.leg.alight }}</b>
+        <span class="th-terminus">(train {{ summary.departureTime }} · {{ summary.departureStation }} → {{ summary.arrivalStation }})</span>
+      </span>
+      <span v-else class="th-route">
         {{ summary.departureTime }} · {{ summary.departureStation }} → {{ summary.arrivalStation }}
+        <span v-if="route" class="th-warn">— ne dessert pas ton trajet</span>
       </span>
       <span class="th-period">{{ summary.days }} jour{{ summary.days > 1 ? "s" : "" }} sur les {{ period }} jours jusqu'au {{ fmtShort(date) }}</span>
     </section>
@@ -54,11 +67,11 @@ const selectedDate = ref(null);
       <div class="db-divider"></div>
       <div>
         <div class="db-stat-v" style="color:var(--c-canceled)">{{ summary.disruptions.n ? pct(summary.disruptions.canceled, summary.disruptions.n) + "%" : "–" }}</div>
-        <div class="db-stat-l">supprimé ({{ summary.disruptions.canceled }} j)</div>
+        <div class="db-stat-l">{{ route ? "supprimé / non desservi" : "supprimé" }} ({{ summary.disruptions.canceled }} j)</div>
       </div>
       <div>
         <div class="db-stat-v" style="color:var(--c-delayed)">{{ summary.disruptions.n ? pct(summary.disruptions.delayed, summary.disruptions.n - summary.disruptions.canceled) + "%" : "–" }}</div>
-        <div class="db-stat-l">en retard ≥ 3 min ({{ summary.disruptions.delayed }} j)</div>
+        <div class="db-stat-l">{{ summary.leg ? "en retard ≥ 3 min à " + summary.leg.alight : "en retard ≥ 3 min" }} ({{ summary.disruptions.delayed }} j)</div>
       </div>
       <div>
         <div class="db-stat-v">{{ summary.disruptions.medianDelay != null ? summary.disruptions.medianDelay + " min" : "–" }}</div>
@@ -86,12 +99,13 @@ const selectedDate = ref(null);
       <div class="db-panel-h">jour par jour</div>
       <div
         v-for="d in history.days" :key="d.date"
-        class="th-row" :class="{ 'is-canceled': d.canceled }"
+        class="th-row" :class="{ 'is-canceled': d.canceled || notServed(d) }"
         role="button" tabindex="0"
         @click="selectedDate = d.date" @keydown.enter="selectedDate = d.date"
       >
         <span class="th-date">{{ fmtDay(d.date) }}</span>
-        <span class="th-times">{{ d.departureTime }}<span class="th-arrow"> → </span>{{ d.arrivalTime }}</span>
+        <span v-if="legOf(d)" class="th-times">{{ legOf(d).boardTime }}<span class="th-arrow"> → </span>{{ legOf(d).alightTime }}</span>
+        <span v-else class="th-times">{{ d.departureTime }}<span class="th-arrow"> → </span>{{ d.arrivalTime }}</span>
         <span class="th-dmission" :class="{ 'is-other': d.mission !== summary.mission }">{{ d.mission }}</span>
         <span v-if="d.material" class="th-mat" :class="`is-${d.material.toLowerCase()}`">{{ d.material }}</span>
         <span v-else class="th-mat is-unknown">–</span>
@@ -100,7 +114,8 @@ const selectedDate = ref(null);
         <span v-else class="th-form-spacer"></span>
         <span class="th-tags">
           <span v-if="d.canceled"                        class="th-badge is-canceled">Supprimé</span>
-          <span v-if="!d.canceled && d.delayMinutes > 2" class="th-badge is-delayed">+{{ d.delayMinutes }} min</span>
+          <span v-if="notServed(d)"                       class="th-badge is-canceled">{{ d.route ? "Arrêt supprimé" : "Ne dessert pas" }}</span>
+          <span v-if="!d.canceled && !notServed(d) && dayDelay(d) > 2" class="th-badge is-delayed">+{{ dayDelay(d) }} min</span>
           <span v-if="!d.canceled && d.modified"         class="th-badge is-modified">Modifié</span>
         </span>
       </div>
@@ -118,6 +133,9 @@ const selectedDate = ref(null);
 .th-mission { font-family: "IBM Plex Mono", monospace; font-size: 22px; font-weight: 700; letter-spacing: 0.08em; }
 .th-num { font-family: "IBM Plex Mono", monospace; font-size: 12px; color: var(--faint); }
 .th-route { font-size: 13px; color: var(--dim); }
+.th-route b { color: var(--text); font-weight: 600; }
+.th-terminus { font-size: 11px; color: var(--faint); margin-left: 6px; }
+.th-warn { color: var(--c-delayed); }
 .th-period { font-size: 11px; color: var(--faint); margin-left: auto; }
 
 .th-list { margin-top: 16px; padding-bottom: 6px; }

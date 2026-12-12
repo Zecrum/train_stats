@@ -76,13 +76,26 @@ Courbes journalières sur une période glissante paramétrable (7 j / 30 j / 90 
 
 ### Vue "Mes trains"
 
-Comparatif de fiabilité de plusieurs trains (jusqu'à 8) sur la période (7 j / 30 j / 90 j), pour choisir entre des horaires proches. Tableau trié par heure de départ : % à l'heure (circulé avec ≤ 2 min de retard — ★ sur le meilleur), % supprimé, % en retard ≥ 3 min, retard médian, % RER NG, % UM.
+Comparatif de fiabilité de plusieurs trains (jusqu'à 15) sur la période (7 j / 30 j / 90 j), pour choisir entre des horaires proches. Le tableau est groupé par trajet (branche + sens, ex. « Tournan · vers Paris ») et trié par heure de départ : % à l'heure (circulé avec ≤ 2 min de retard — ★ sur le meilleur **de chaque trajet**), % supprimé, % en retard ≥ 3 min, retard médian, % RER NG, % UM. Un ✕ par ligne retire le train.
 
 Un clic sur une ligne affiche l'historique détaillé du train : indicateurs, répartition du matériel et liste jour par jour (clic → détail du train ce jour-là).
 
-Les trains s'ajoutent par numéro ou via **Ajouter à mes trains** dans le détail d'un train ; la liste est mémorisée sur l'appareil (localStorage `rere_my_trains`).
+Ajout des trains :
+- **depuis les horaires** : branche, sens et plage horaire, puis ☆ Suivre sur les trains du jour sélectionné (réglages mémorisés, localStorage `rere_picker`) ;
+- **étoile ☆** sur chaque train de l'onglet Trains, ou **Ajouter à mes trains** dans le détail d'un train ;
+- **par numéro**.
 
-Quand un train suivi ne circule plus (changement de service annuel, travaux), la vue propose le ou les trains qui l'ont remplacé, avec un bouton **remplacer** (voir `/api/stats/train-successor`).
+**Scénarios** (localStorage `rere_scenarios`) : plusieurs sauvegardes nommées, chacune avec son trajet et sa liste de trains (ex. « Boulot », « Chez mes parents »), jusqu'à 10. Une barre d'onglets permet de basculer, créer (vide), dupliquer (pour tester une variante), renommer et supprimer (le dernier scénario ne peut pas l'être). L'étoile ☆ de l'onglet Trains et le sélecteur ajoutent au scénario actif. L'ancien stockage à un seul trajet (`rere_my_trains`, `rere_my_route`) est repris comme premier scénario « Mon trajet ».
+
+**Trajet personnalisé** : l'usager choisit sa gare de montée et sa gare de descente (ex. Rosny-Bois-Perrier ⇄ Haussmann Saint-Lazare). Le trajet vaut dans les deux sens (aller le matin, retour le soir) et toutes les stats sont alors calculées à ces gares, à partir des arrêts détaillés (`train_stops`) :
+- horaires à la gare de montée et de descente, comparatif groupé « A → B » / « B → A » ;
+- retard mesuré **à la gare de descente** (et non au terminus) ;
+- un train qui ne dessert pas l'une des deux gares ce jour-là (arrêt supprimé, parcours modifié) compte comme supprimé pour l'usager ;
+- le sélecteur liste les trains qui desservent A puis B, filtrés sur l'heure **à la gare de montée**.
+
+Les arrêts détaillés n'étant collectés qu'après le passage du train, ces stats portent sur les jours écoulés.
+
+Quand un train suivi ne circule plus (changement de service annuel, travaux), la vue propose le ou les trains qui l'ont remplacé, avec un bouton **remplacer**.
 
 > Les numéros de train sont stables d'un jour de semaine à l'autre pour un même sillon, mais changent souvent le week-end, en travaux et au service annuel.
 
@@ -172,48 +185,65 @@ Port par défaut : **3051**. CORS configuré via `CORS_ORIGIN` dans `.env`.
 ]
 ```
 
-### `GET /api/stats/train-history`
+### `GET /api/stats/my-trains`
 
 | Paramètre | Type | Défaut | Description |
 |-----------|------|--------|-------------|
-| `trainNumber` | alphanumérique (1–20) | — | Numéro de train (obligatoire, sinon 400) |
+| `trainNumbers` | liste séparée par des virgules | — | 1 à 15 numéros alphanumériques (sinon 400) ; doublons fusionnés |
 | `days` | `integer` | `30` | Nombre de jours glissants (max 365) |
 | `end` | `YYYY-MM-DD` | aujourd'hui | Date de fin de la période |
+| `from`, `to` | nom de gare (voir `/stations`) | — | Trajet personnalisé (optionnel, les deux ensemble) |
+
+Pour chaque numéro : l'historique jour par jour sur la période (`days`) et les successeurs probables s'il ne circule plus (`successor`).
+
+Avec `from` et `to`, la réponse reprend `route` et chaque jour porte un champ `route` : le tronçon entre les deux gares, dans le sens où le train les dessert (`null` s'il ne passe pas par les deux) :
+
+```json
+{ "board": "Rosny-Bois-Perrier", "alight": "Haussmann Saint-Lazare",
+  "boardTime": "07:12", "alightTime": "07:31", "alightReal": "07:37",
+  "delay": 6, "skipped": false }
+```
+`delay` = retard en minutes à la gare de descente ; `skipped` = l'une des deux gares n'a pas été desservie ce jour-là.
+
+Successeurs : trains apparus **après** la dernière circulation prévue du numéro (30 j max), même gare de départ, départ à ±15 min, mêmes types de jours (semaine / samedi / dimanche), et **absents le dernier jour** de l'ancien train (sinon ce sont des voisins, pas des remplaçants). Tri : même mission, puis écart horaire, puis nombre de jours. `candidates` est vide si le train circule toujours.
 
 ```json
 {
-  "trainNumber": "847907",
-  "days": [
-    {
-      "date": "2026-11-28", "mission": "TANU", "branch": "Tournan", "direction": "outbound",
-      "departureStation": "Paris Haussmann St-Lazare", "arrivalStation": "Tournan",
-      "departureTime": "07:42", "arrivalTime": "08:38",
-      "formation": "um", "material": "RERNG", "hasDetail": true,
-      "canceled": false, "modified": false, "delayMinutes": 4
+  "trains": {
+    "847907": {
+      "days": [
+        {
+          "date": "2026-12-12", "mission": "TANU", "branch": "Tournan", "direction": "outbound",
+          "departureStation": "Paris Haussmann St-Lazare", "arrivalStation": "Tournan",
+          "departureTime": "07:42", "arrivalTime": "08:38",
+          "formation": "um", "material": "RERNG", "hasDetail": true,
+          "canceled": false, "modified": false, "delayMinutes": 4
+        }
+      ],
+      "successor": {
+        "lastRun": "2026-12-12",
+        "candidates": [
+          { "trainNumber": "847911", "mission": "TENU", "departureStation": "Paris Haussmann St-Lazare",
+            "arrivalStation": "Tournan", "departureTime": "07:44", "days": 3, "sameMission": false }
+        ]
+      }
     }
-  ]
+  }
 }
 ```
 
-### `GET /api/stats/train-successor`
+### `GET /api/stats/stations`
+
+Noms des gares desservies ces 30 derniers jours (tels qu'enregistrés dans `train_stops`), triés — pour le choix du trajet personnalisé.
+
+### `GET /api/stats/route-trains`
 
 | Paramètre | Type | Défaut | Description |
 |-----------|------|--------|-------------|
-| `trainNumber` | alphanumérique (1–20) | — | Numéro de train (obligatoire, sinon 400) |
+| `from`, `to` | nom de gare | — | Gare de montée et de descente (obligatoires, différentes) |
 | `end` | `YYYY-MM-DD` | aujourd'hui | Date de référence |
 
-Successeurs probables d'un numéro qui ne circule plus : trains apparus **après** sa dernière circulation prévue (30 j max), même gare de départ, départ à ±15 min, mêmes types de jours (semaine / samedi / dimanche), et **absents le dernier jour** de l'ancien train (sinon ce sont des voisins, pas des remplaçants). Tri : même mission, puis écart horaire, puis nombre de jours. `candidates` est vide si le train circule toujours.
-
-```json
-{
-  "trainNumber": "847907",
-  "lastRun": "2026-12-12",
-  "candidates": [
-    { "trainNumber": "847911", "mission": "TANU", "departureStation": "Paris Haussmann St-Lazare",
-      "arrivalStation": "Tournan", "departureTime": "07:44", "days": 3, "sameMission": true }
-  ]
-}
-```
+Trains qui desservent `from` puis `to`, avec leur horaire habituel aux deux gares (`boardTime`, `alightTime`). Fenêtre de 14 jours jusqu'à `end`, mêmes types de jours que `end` (semaine / samedi / dimanche) ; seuls les trains vus lors des derniers jours de ce type sont gardés (grille actuelle).
 
 ### `GET /api/health`
 

@@ -60,6 +60,27 @@ describe("summarizeTrainHistory", () => {
     expect(summarizeTrainHistory([day({})]).disruptions.medianDelay).toBeNull();
   });
 
+  it("trajet personnalisé : retard à la gare de descente, gare non desservie = supprimé", () => {
+    const leg = (o) => ({
+      board: "Rosny", alight: "Haussmann", boardTime: "07:12", alightTime: "07:31",
+      alightReal: null, delay: 0, skipped: false, ...o,
+    });
+    const s = summarizeTrainHistory([
+      day({ route: leg({}), delayMinutes: 12 }),         // 12 min au terminus mais à l'heure chez moi
+      day({ route: leg({ delay: 6 }) }),
+      day({ route: leg({ skipped: true }) }),            // ma gare sautée ce jour-là
+      day({ route: null }),                              // parcours modifié : ne passe pas par mes gares
+      day({ canceled: true, route: leg({}) }),
+      day({ hasDetail: false, route: null }),            // détail non collecté : ignoré
+    ], { route: true });
+    expect(s.disruptions).toEqual({ n: 5, canceled: 3, delayed: 1, onTime: 1, medianDelay: 6 });
+    expect(s.leg).toEqual({ board: "Rosny", alight: "Haussmann", boardTime: "07:12", alightTime: "07:31" });
+  });
+
+  it("sans trajet, leg vaut null", () => {
+    expect(summarizeTrainHistory([day({})]).leg).toBeNull();
+  });
+
   it("retient la mission et l'horaire les plus fréquents", () => {
     const s = summarizeTrainHistory([day({}), day({}), day({ mission: "TINU", departureTime: "07:45" })]);
     expect(s.mission).toBe("TANU");

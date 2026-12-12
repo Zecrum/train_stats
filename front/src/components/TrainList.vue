@@ -2,8 +2,21 @@
 import { ref, reactive, computed } from "vue";
 import TrainDetailPanel from "./TrainDetailPanel.vue";
 
-const props = defineProps({ trains: Array, date: String });
-const emit  = defineEmits(["history"]);
+import { MAX_MY_TRAINS } from "../utils.js";
+
+const props = defineProps({
+  trains:   Array,
+  date:     String,
+  followed: { type: Array, default: () => [] }, // numéros suivis dans « Mes trains »
+});
+const emit  = defineEmits(["history", "toggle-follow"]);
+
+const isFollowed = (n) => props.followed.includes(n);
+const followFull = computed(() => props.followed.length >= MAX_MY_TRAINS);
+function followTitle(n) {
+  if (isFollowed(n)) return "Ne plus suivre";
+  return followFull.value ? `${MAX_MY_TRAINS} trains suivis au maximum` : "Suivre dans Mes trains";
+}
 function showHistory(trainNumber) { closeTrain(); emit("history", trainNumber); }
 
 const selectedTrain = ref(null);
@@ -85,6 +98,12 @@ const byBranch = computed(() => {
               <span v-if="!t.canceled && t.delayMinutes > 2" class="tl-badge is-delayed">+{{ t.delayMinutes }} min</span>
               <span v-if="!t.canceled && t.modified"         class="tl-badge is-modified">Modifié</span>
             </div>
+            <button
+              class="tl-follow" :class="{ 'is-on': isFollowed(t.trainNumber) }"
+              :disabled="!isFollowed(t.trainNumber) && followFull"
+              :title="followTitle(t.trainNumber)" :aria-label="followTitle(t.trainNumber)"
+              @click.stop="emit('toggle-follow', t.trainNumber)"
+            >{{ isFollowed(t.trainNumber) ? "★" : "☆" }}</button>
           </div>
         </div>
 
@@ -106,6 +125,12 @@ const byBranch = computed(() => {
               <span v-if="!t.canceled && t.delayMinutes > 2" class="tl-badge is-delayed">+{{ t.delayMinutes }} min</span>
               <span v-if="!t.canceled && t.modified"         class="tl-badge is-modified">Modifié</span>
             </div>
+            <button
+              class="tl-follow" :class="{ 'is-on': isFollowed(t.trainNumber) }"
+              :disabled="!isFollowed(t.trainNumber) && followFull"
+              :title="followTitle(t.trainNumber)" :aria-label="followTitle(t.trainNumber)"
+              @click.stop="emit('toggle-follow', t.trainNumber)"
+            >{{ isFollowed(t.trainNumber) ? "★" : "☆" }}</button>
           </div>
         </div>
 
@@ -244,6 +269,16 @@ const byBranch = computed(() => {
 .tl-badge.is-canceled { background: var(--c-canceled); color: #fff; }
 .tl-badge.is-delayed  { background: var(--c-delayed);  color: #fff; }
 .tl-badge.is-modified { background: var(--c-modified); color: #fff; }
+
+.tl-follow {
+  margin-left: auto; flex-shrink: 0;
+  background: none; border: none; cursor: pointer;
+  font-size: 15px; line-height: 1; padding: 2px 4px; border-radius: 4px;
+  color: var(--faint);
+}
+.tl-follow:hover:not(:disabled) { color: var(--c-delayed); background: var(--panel); }
+.tl-follow.is-on { color: var(--c-delayed); }
+.tl-follow:disabled { opacity: 0.3; cursor: default; }
 
 @media (max-width: 600px) {
   .tl-head { flex-wrap: wrap; gap: 6px; }

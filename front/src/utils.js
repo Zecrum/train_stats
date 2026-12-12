@@ -36,27 +36,39 @@ function mostFrequent(values) {
   return best;
 }
 
-// Résumé de l'historique d'un train (vue « Mon train »), à partir des lignes de
-// /api/stats/train-history. Mêmes règles que le reste du site :
+// Résumé de l'historique d'un train (vue « Mes trains »), à partir des jours renvoyés par
+// /api/stats/my-trains. Mêmes règles que le reste du site :
 // - matériel / couplage : jours circulés (non supprimés) dont la composition est connue ;
 // - perturbations : jours dont le détail temps réel a été collecté ;
 // - en retard = non supprimé et > 2 min ; retard médian calculé sur les seuls trains en retard ;
 // - à l'heure = circulé sans retard > 2 min (un jour supprimé n'est pas « à l'heure »).
-export function summarizeTrainHistory(days) {
+// Avec { route: true } (trajet personnalisé, champ `route` de chaque jour), les perturbations
+// sont vues depuis l'usager : retard à SA gare de descente, et un train qui ne dessert pas
+// l'une de ses deux gares ce jour-là compte comme supprimé pour lui.
+export function summarizeTrainHistory(days, { route = false } = {}) {
   const withMaterial = days.filter((d) => !d.canceled && d.material);
   const withDetail   = days.filter((d) => d.hasDetail);
-  const ran          = withDetail.filter((d) => !d.canceled);
-  const delays       = ran.filter((d) => d.delayMinutes > 2).map((d) => d.delayMinutes).sort((a, b) => a - b);
+  const ran          = route
+    ? withDetail.filter((d) => !d.canceled && d.route && !d.route.skipped)
+    : withDetail.filter((d) => !d.canceled);
+  const delayOf      = (d) => (route ? d.route.delay : d.delayMinutes);
+  const delays       = ran.filter((d) => delayOf(d) > 2).map(delayOf).sort((a, b) => a - b);
   const mid          = delays.length >> 1;
   const usual        = (key) => mostFrequent(days.map((d) => d[key]));
+  const usualLeg     = (key) => mostFrequent(days.map((d) => d.route?.[key]));
 
   return {
     days:      days.length,
     mission:   usual("mission"),
     branch:    usual("branch"),
+    direction: usual("direction"),
     departureTime:    usual("departureTime"),
     departureStation: usual("departureStation"),
     arrivalStation:   usual("arrivalStation"),
+    // Trajet personnalisé : gares et horaires habituels du tronçon (null si jamais desservi).
+    leg: route && days.some((d) => d.route)
+      ? { board: usualLeg("board"), alight: usualLeg("alight"), boardTime: usualLeg("boardTime"), alightTime: usualLeg("alightTime") }
+      : null,
     material: {
       n:     withMaterial.length,
       RERNG: withMaterial.filter((d) => d.material === "RERNG").length,
@@ -78,4 +90,17 @@ export function summarizeTrainHistory(days) {
 
 // « Mes trains » : numéros suivis (même format que l'API) et limite d'affichage du comparatif.
 export const TRAIN_NUMBER_RE = /^[0-9A-Za-z]{1,20}$/;
-export const MAX_MY_TRAINS = 8;
+export const MAX_MY_TRAINS = 15; // même limite côté API (/my-trains)
+
+// Branches et libellés de sens (mêmes clés que l'API : branch + direction).
+// outbound = depuis Paris vers le terminus de branche ; inbound = vers Paris / Nanterre.
+export const BRANCH_DIRS = [
+  { key: "Chelles",  label: "Chelles–Gournay",    outbound: "vers Chelles",  inbound: "vers Paris" },
+  { key: "Tournan",  label: "Tournan",            outbound: "vers Tournan",  inbound: "vers Paris" },
+  { key: "Villiers", label: "Villiers-sur-Marne", outbound: "vers Villiers", inbound: "vers Paris" },
+  { key: "Central",  label: "Tronçon central",    outbound: "vers Magenta",  inbound: "vers Nanterre" },
+];
+export function directionLabel(branch, direction) {
+  const b = BRANCH_DIRS.find((x) => x.key === branch);
+  return b && b[direction] ? `${b.label} · ${b[direction]}` : "Autres trains";
+}

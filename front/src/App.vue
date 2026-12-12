@@ -1,7 +1,10 @@
 <script setup>
 import { ref, computed, watch } from "vue";
 import { api } from "./api.js";
-import { TODAY, pct, TRAIN_NUMBER_RE, MAX_MY_TRAINS } from "./utils.js";
+import { TODAY, pct, MAX_MY_TRAINS } from "./utils.js";
+import {
+  normalizeScenarios, activeScenario, selectScenario, createScenario, renameScenario, removeScenario, updateScenario,
+} from "./scenarios.js";
 import { useTheme } from "./composables/useTheme.js";
 
 import DatePicker from "./components/DatePicker.vue";
@@ -93,47 +96,68 @@ async function loadDisruptions() {
   finally { endLoad(); }
 }
 
-// --- Vue « Mes trains » : numéros suivis, mémorisés sur l'appareil ---
-function loadMyTrains() {
-  try {
-    const saved = JSON.parse(lsGet("rere_my_trains", "null"));
-    if (Array.isArray(saved)) return saved.filter((n) => TRAIN_NUMBER_RE.test(n)).slice(0, MAX_MY_TRAINS);
-  } catch { /* valeur corrompue : on repart de zéro */ }
-  return [];
-}
-const myTrains = ref(loadMyTrains());
-const selectedTrain = ref(null);
-watch(myTrains, (list) => lsSet("rere_my_trains", JSON.stringify(list)));
+// --- Vue « Mes trains » : scénarios { nom, trajet, trains suivis }, mémorisés sur l'appareil ---
+// Le trajet et les trains affichés sont ceux du scénario actif. Au premier passage, l'ancien
+// stockage à un seul trajet (rere_my_trains / rere_my_route) devient le scénario « Mon trajet ».
+function lsGetJSON(k) { try { return JSON.parse(lsGet(k, "null")); } catch { return null; } }
+const scenarios = ref(normalizeScenarios(lsGetJSON("rere_scenarios"), {
+  trains: lsGetJSON("rere_my_trains"),
+  route:  lsGetJSON("rere_my_route"),
+}));
+watch(scenarios, (s) => lsSet("rere_scenarios", JSON.stringify(s)), { immediate: true });
 
-const trainHistories = ref({});
-let historySeq = 0; // ignore les réponses arrivées après une requête plus récente
-async function loadTrainHistories() {
-  const seq = ++historySeq;
-  const nums = [...myTrains.value];
-  if (!nums.length) { trainHistories.value = {}; return; }
+const currentScenario = computed(() => activeScenario(scenarios.value));
+const myTrains = computed({
+  get: () => currentScenario.value.trains,
+  set: (trains) => { scenarios.value = updateScenario(scenarios.value, currentScenario.value.id, { trains }); },
+});
+// Trajet personnalisé { from, to } (gares de montée / descente, valable dans les deux sens).
+const myRoute = computed({
+  get: () => currentScenario.value.route,
+  set: (route) => { scenarios.value = updateScenario(scenarios.value, currentScenario.value.id, { route }); },
+});
+const selectedTrain = ref(null);
+watch(() => scenarios.value.active, () => { selectedTrain.value = null; });
+
+// Actions de la barre de scénarios.
+const scenarioActions = {
+  select:    (id)       => { scenarios.value = selectScenario(scenarios.value, id); },
+  create:    (name)     => { scenarios.value = createScenario(scenarios.value, name); },
+  duplicate: (name)     => { scenarios.value = createScenario(scenarios.value, name, currentScenario.value); },
+  rename:    (id, name) => { scenarios.value = renameScenario(scenarios.value, id, name); },
+  remove:    (id)       => { scenarios.value = removeScenario(scenarios.value, id); },
+};
+
+// Liste des gares : chargée une fois, à la première ouverture de « Mes trains ».
+const stations = ref(null);
+watch(view, async (v) => {
+  if (v !== "mestrains" || stations.value) return;
+  try { stations.value = await api.stations(); } catch { stations.value = []; }
+}, { immediate: true });
+
+// { [trainNumber]: { days: [...], successor: { lastRun, candidates } } } — un seul appel API.
+const myTrainsData = ref({});
+let myTrainsSeq = 0; // ignore les réponses arrivées après une requête plus récente
+async function loadMyTrainsData() {
+  const seq = ++myTrainsSeq;
+  if (!myTrains.value.length) { myTrainsData.value = {}; return; }
   startLoad();
   try {
-    const list = await Promise.all(nums.map((n) => api.trainHistory(n, period.value, date.value)));
-    if (seq === historySeq) trainHistories.value = Object.fromEntries(list.map((h) => [h.trainNumber, h]));
+    const { trains } = await api.myTrains(myTrains.value, period.value, date.value, myRoute.value);
+    if (seq === myTrainsSeq) myTrainsData.value = trains;
   } catch (e) { error.value = e.message; }
   finally { endLoad(); }
 }
-watch([myTrains, period, date], loadTrainHistories, { immediate: true });
+watch([myTrains, period, date, myRoute], loadMyTrainsData, { immediate: true });
 
-// Successeurs proposés pour les trains suivis qui ne circulent plus (changement de service…).
-// Information d'appoint : une erreur ici ne s'affiche pas, la suggestion est simplement absente.
-const trainSuccessors = ref({});
-let successorSeq = 0;
-async function loadTrainSuccessors() {
-  const seq = ++successorSeq;
-  const list = await Promise.all(
-    myTrains.value.map((n) => api.trainSuccessor(n, date.value).catch(() => null))
-  );
-  if (seq === successorSeq) {
-    trainSuccessors.value = Object.fromEntries(list.filter(Boolean).map((s) => [s.trainNumber, s]));
+// Suivre / ne plus suivre un train (étoile de l'onglet Trains, sélecteur de « Mes trains »).
+function toggleMyTrain(trainNumber) {
+  if (myTrains.value.includes(trainNumber)) {
+    myTrains.value = myTrains.value.filter((n) => n !== trainNumber);
+  } else if (myTrains.value.length < MAX_MY_TRAINS) {
+    myTrains.value = [...myTrains.value, trainNumber];
   }
 }
-watch([myTrains, date], loadTrainSuccessors, { immediate: true });
 
 // Remplace un train suivi par son successeur (ou le retire si le successeur est déjà suivi).
 function replaceMyTrain(oldNumber, newNumber) {
@@ -143,11 +167,9 @@ function replaceMyTrain(oldNumber, newNumber) {
   selectedTrain.value = newNumber;
 }
 
-// Depuis le détail d'un train : l'ajoute à « Mes trains » (en retirant le plus ancien si la liste est pleine).
+// Depuis le détail d'un train : le suit (s'il reste de la place) et ouvre « Mes trains » dessus.
 function addToMyTrains(trainNumber) {
-  if (!myTrains.value.includes(trainNumber)) {
-    myTrains.value = [...myTrains.value, trainNumber].slice(-MAX_MY_TRAINS);
-  }
+  if (!myTrains.value.includes(trainNumber)) toggleMyTrain(trainNumber);
   selectedTrain.value = trainNumber;
   view.value = "mestrains";
 }
@@ -317,7 +339,13 @@ const evoStats = computed(() => {
       <template v-else-if="view === 'trains' && trainsDay">
         <section class="db-panel">
           <div class="db-panel-h">trains du jour · par branche · heure de départ</div>
-          <TrainList :trains="trainsDay" :date="date" @history="addToMyTrains" />
+          <TrainList
+            :trains="trainsDay"
+            :date="date"
+            :followed="myTrains"
+            @history="addToMyTrains"
+            @toggle-follow="toggleMyTrain"
+          />
         </section>
       </template>
 
@@ -396,10 +424,16 @@ const evoStats = computed(() => {
           v-model:trainNumbers="myTrains"
           v-model:selected="selectedTrain"
           v-model:period="period"
-          :histories="trainHistories"
-          :successors="trainSuccessors"
+          v-model:route="myRoute"
+          :stations="stations"
+          :data="myTrainsData"
+          :trainsDay="trainsDay"
           :date="date"
+          :scenarios="scenarios.list"
+          :activeScenario="scenarios.active"
+          @toggle="toggleMyTrain"
           @replace="replaceMyTrain"
+          @scenario="(action, ...args) => scenarioActions[action](...args)"
         />
       </template>
       <!-- ===== Vue Perturbations ===== -->
